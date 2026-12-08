@@ -112,6 +112,29 @@ func TestGroupKeysOpenFoldToggle(t *testing.T) {
 	}
 }
 
+func TestShiftXFoldsEveryOpenGroup(t *testing.T) {
+	v := condensedView(t, 8)
+	v.selectID("group:r")
+	v.groupKey("enter")
+	v.frame(120, 40, 0.05)
+	v.selectID("x4")
+	if !v.groupKey("X") {
+		t.Fatal("X must be a group key")
+	}
+	v.frame(120, 40, 0.05)
+	if v.shown["group:r"] == nil || v.selected() != "group:r" {
+		t.Fatalf("X folds the open group and selects it; shown %v sel %q", keysOf(v.shown), v.selected())
+	}
+	// With nothing open it is still the group's key and changes nothing.
+	if !v.groupKey("X") {
+		t.Error("X with no open group must still be consumed")
+	}
+	v.frame(120, 40, 0.05)
+	if v.shown["group:r"] == nil {
+		t.Error("X with no open group must leave the fold in place")
+	}
+}
+
 func TestSelectionInsideGroupOpensIt(t *testing.T) {
 	v := condensedView(t, 8)
 	v.selectID("x7") // the needs-you panel goes straight to a node

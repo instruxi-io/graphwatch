@@ -10,7 +10,8 @@ import (
 // work buries the part still moving. Finished nodes (done or cancelled) joined
 // by dependency edges to other finished nodes form a group; a group of at
 // least condenseAt is drawn as one node carrying its members' outside edges.
-// Enter on a group opens it, x folds it back, c turns condensing off and on.
+// Enter on a group opens it, x folds it back, X folds every open group, c turns
+// condensing off and on.
 // Only the layered view condenses; the radial view keeps every node.
 
 // defaultCondense is --condense's default: on a 255-node plan the finished
@@ -259,10 +260,11 @@ func (v *view) recondense(sel string) {
 }
 
 // groupKey handles the condensing keys and reports whether k was one: enter on
-// a group opens it, x folds the selected node's group back, c turns
-// condensing off and on (on again folds every open group).
+// a group opens it, x folds the selected node's group back, X folds every
+// group that was opened (wherever the selection is), c turns condensing off
+// and on (on again folds every open group).
 func (v *view) groupKey(k string) bool {
-	if k != "enter" && k != "x" && k != "c" {
+	if k != "enter" && k != "x" && k != "X" && k != "c" {
 		return false
 	}
 	sel := v.selected()
@@ -294,6 +296,19 @@ func (v *view) groupKey(k string) bool {
 		}
 		v.gen++
 		v.selectID(groupID(ms))
+		return true
+	case "X":
+		if len(v.opened) == 0 {
+			v.say("no open groups to fold", rgb{90, 210, 170})
+			return true
+		}
+		// A selection inside an open group moves to the group, or the next frame would open it again.
+		if ms := v.cd.comp[sel]; len(ms) > 0 && v.opened[sel] {
+			v.selectID(groupID(ms))
+		}
+		v.opened = map[string]bool{}
+		v.gen++
+		v.say("every opened group folded", rgb{90, 210, 170})
 		return true
 	default: // "c"
 		v.condenseOff = !v.condenseOff
