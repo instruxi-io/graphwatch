@@ -353,6 +353,7 @@ of the graph. The header still counts every node.
 |---|---|
 | `enter` on a `◆` | open the group: its nodes fan out of it and the selection moves to its first |
 | `x` | fold the selected node's open group back into one `◆` |
+| `X` | fold every group you opened, wherever the selection is |
 | `c` | condensing off (every node drawn) or back on (every open group folds) |
 
 Going to a node inside a group (from the needs-you panel, say) opens that
