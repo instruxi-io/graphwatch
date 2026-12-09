@@ -93,6 +93,11 @@ gh attestation verify graphwatch-darwin-arm64 --repo instruxi-io/graphwatch
   targets, negative autotropism via an occupancy field, lateral branches 30 to
   70 degrees off), and fuse on contact. Growth is seeded from node ids and
   cached; a frame only chooses how much to reveal and in what colour.
+- **waterfall** (`--layout waterfall`): the plan's timeline the way a browser's
+  network panel draws requests. One row per node on a shared time axis: `░`
+  queued, `█` work (agent or person), `▒` waiting on a person, `◆` on the
+  critical path. Long idle stretches fold to one `┊` column (`l` shows true
+  proportions). `w` swaps it with the graph at any time.
 
 Rendering is a Braille sub-pixel canvas (2 by 4 dots per cell) under a text
 layer. Colours are 24-bit, quantised to 16 levels per channel, and only changed
@@ -122,7 +127,7 @@ cells are written each frame.
 | `--stay` | false | keep watching after the plan completes |
 | `--fps` | 15 | frames per second (only changed cells are sent) |
 | `--motion` | events | `events`: motion follows graph events and a quiet graph stops drawing; `continuous`: running nodes pulse |
-| `--layout` | layers | `layers` or `mycelium` |
+| `--layout` | layers | `layers`, `mycelium` or `waterfall` |
 | `--condense` | 8 | layered view: draw each connected group of at least this many finished nodes as one `◆` node; `0` draws every node (see [condensing](#watch-view-condensing-finished-work)) |
 | `--read-only` | false | write nothing: the watch view drops its answer key (`a`) and has no writer; `n` still lists what needs you |
 | `--no-bell` | false | do not ring the terminal bell (`\a`) when a new item needs you |
@@ -310,6 +315,7 @@ input `attend` exits 0, so it can be piped.
 | `/` | filter the list (Esc clears the filter) |
 | `enter` | watch the graph (layers) |
 | `m` | watch the graph as mycelium |
+| `w` | watch the graph as a waterfall |
 | `t` | tail the graph's events |
 | `r` | refresh the list |
 | `q` / `esc` | quit |

@@ -8,6 +8,7 @@
 //	GRAPH_API_KEY=… go run . --graph <id>
 //	GRAPH_API_KEY=… go run . --demo          # grow a plan and work it
 //	go run . --demo --layout mycelium         # offline: a colony grows, no API needed
+//	go run . --graph <id> --layout waterfall  # the plan's timeline as bars on one time axis
 //
 // GRAPH_AUTH_HELPER (preferred) runs a command that prints the auth headers as
 // JSON (the Enforcer plugin's OAuth session from /enforcer:login, refreshed as
@@ -62,7 +63,7 @@ func defineWatchFlags(fs *flag.FlagSet) *watchFlags {
 	o.stay = fs.Bool("stay", false, "keep watching after the plan completes")
 	o.fps = fs.Int("fps", 15, "frames per second (only changed cells are sent)")
 	o.motion = fs.String("motion", "events", "events: motion follows graph events and a quiet graph stops drawing; continuous: running nodes pulse and stream particles every frame")
-	o.layout = fs.String("layout", "layers", "layers: top-to-bottom layers; mycelium: a radial growth view with roots at the centre")
+	o.layout = fs.String("layout", "layers", "layers: top-to-bottom layers; mycelium: a radial growth view with roots at the centre; waterfall: the plan's timeline, one bar per node on a shared time axis (w swaps it with the graph)")
 	fs.BoolVar(&watchReadOnly, "read-only", false, "write nothing: hide the answer keys (a) so the watch view only reads; the needs-you panel (n) still lists")
 	fs.BoolVar(&watchNoBell, "no-bell", false, "do not ring the terminal bell when a new item needs you")
 	fs.IntVar(&watchCondense, "condense", defaultCondense, "layered view: draw each connected group of at least this many finished nodes as one node (enter opens it, x folds it, X folds every opened group, c toggles); 0 draws every node")
@@ -101,8 +102,8 @@ func watchMain() {
 		os.Exit(2)
 	}
 	clientTimeout = *o.timeout
-	if *layout != "layers" && *layout != "mycelium" {
-		fmt.Fprintln(os.Stderr, "graphwatch: --layout must be layers or mycelium")
+	if *layout != "layers" && *layout != "mycelium" && *layout != "waterfall" {
+		fmt.Fprintln(os.Stderr, "graphwatch: --layout must be layers, mycelium or waterfall")
 		os.Exit(2)
 	}
 	if *graphID == "" && !*demoMode && !isTerminal(os.Stdin) {
@@ -146,6 +147,7 @@ func watchMain() {
 	c.slowNote = os.Stderr // only until the first read: after that the alternate screen owns the terminal
 	v := newView()
 	v.continuous = *motion == "continuous"
+	watchWaterfall = *layout == "waterfall"
 	if v.mycelium = *layout == "mycelium"; v.mycelium {
 		fmt.Fprintln(os.Stderr, "graphwatch: mycelium mode")
 		v.say("mycelium mode", rgb{90, 210, 170}) // the alt screen hides stderr
@@ -241,7 +243,7 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	}
 	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring)
 	// The waterfall: w swaps the graph for the timeline. It reads only while open.
-	wf := &waterfallPane{}
+	wf := &waterfallPane{open: watchWaterfall}
 	wfPoke := startWaterfall(ctx, c, *graphID, wf, pace.subscribe())
 	v.insp = newInspector()
 	v.ask = newWatchAsker(ctx, c, *graphID, v, needs, func() { poke(); ovPoke(); needsPoke() })

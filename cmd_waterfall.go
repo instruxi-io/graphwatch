@@ -19,6 +19,10 @@ func init() {
 	}
 }
 
+// watchWaterfall is --layout waterfall (and w in the picker): the watch view
+// opens on the waterfall instead of the graph. w swaps between the two.
+var watchWaterfall bool
+
 const waterfallUsage = "usage: graphwatch waterfall [--json] [--follow] [--linear] [--interval <s>] [--width <n>] <graph>"
 
 // waterfallPane is the waterfall as a live view: the last timeline read, the
