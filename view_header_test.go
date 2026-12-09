@@ -104,3 +104,70 @@ func TestHeaderNoOverlaysFlag(t *testing.T) {
 		t.Error("plain header has overlay")
 	}
 }
+
+func TestHeaderShowsLoopProgress(t *testing.T) {
+	s := fullState()
+	s.Epoch, s.Epochs, s.Completed, s.Scheduled, s.Looping = ip(3), ip(3), ip(2), ip(20), true
+	if l := headerLine(s, 400); !strings.Contains(l, "epoch 3 of 20 · 2 completed") {
+		t.Errorf("a capped loop says where it is, of how many, and how many finished: %q", l)
+	}
+	s.Scheduled = nil
+	if l := headerLine(s, 400); !strings.Contains(l, "epoch 3 · 2 completed · looping, no cap") {
+		t.Errorf("an uncapped loop says so: %q", l)
+	}
+	// No loop and nothing finished: the plain header it always was.
+	s = fullState()
+	s.Completed = ip(0)
+	if l := headerLine(s, 400); strings.Contains(l, "completed") || !strings.Contains(l, "epoch 2") {
+		t.Errorf("no loop, nothing completed: %q", l)
+	}
+	// Replaying an old epoch of a graph with no loop keeps its "of" count.
+	s = fullState()
+	s.Epochs, s.Completed = ip(5), ip(4)
+	if l := headerLine(s, 400); !strings.Contains(l, "epoch 2 of 5 · 4 completed") {
+		t.Errorf("replay: %q", l)
+	}
+}
+
+func TestCompletedEpochs(t *testing.T) {
+	es := []apiEpoch{
+		{Epoch: 1, StartReason: "created", Stats: apiEpochStats{Nodes: 21, Done: 21}},
+		{Epoch: 2, StartReason: "loop_completion", Stats: apiEpochStats{Nodes: 21, Done: 20}}, // the loop reset it: epoch 1 completed
+		{Epoch: 3, StartReason: "manual", Stats: apiEpochStats{Nodes: 21, Done: 1}},           // a manual reset: epoch 2 did not complete
+		{Epoch: 4, StartReason: "loop_completion", Current: true},
+	}
+	// 1 completed (all done); 2 ran (its successor was a manual reset, 20 of 21 done) = not; 3 completed by the loop
+	// starting epoch 4. The current epoch is still running.
+	if got := completedEpochs(es, apiGraph{Lifecycle: "terminal", Idle: false}); got != 2 {
+		t.Errorf("running: completed = %d, want 2", got)
+	}
+	// Once the terminal graph has nothing left, the current epoch counts too.
+	if got := completedEpochs(es, apiGraph{Lifecycle: "terminal", Idle: true}); got != 3 {
+		t.Errorf("served: completed = %d, want 3", got)
+	}
+	if got := completedEpochs(nil, apiGraph{}); got != 0 {
+		t.Errorf("no epochs: %d", got)
+	}
+}
+
+// The refresh path end to end: the graph's loop and the epoch list, as the
+// server sends them, become the header's "epoch N of M · K completed".
+func TestOverlaysRefreshReadsLoopProgress(t *testing.T) {
+	routes := map[string]any{
+		"/graphs/g1": map[string]any{"id": "g1", "slug": "g1", "lifecycle": "terminal", "idle": false,
+			"loop": map[string]any{"on": "completion", "cooldown_seconds": 60, "force": false, "max_epochs": 20}},
+		"/graphs/g1/epochs": []map[string]any{
+			{"epoch": 3, "current": true, "ended_at": nil, "start_reason": "loop_completion", "stats": map[string]any{"nodes": 0, "done": 0, "failed": 0}},
+			{"epoch": 2, "current": false, "ended_at": "2026-12-09T16:30:00Z", "start_reason": "loop_completion", "stats": map[string]any{"nodes": 21, "done": 20, "failed": 0}},
+			{"epoch": 1, "current": false, "ended_at": "2026-12-09T16:20:00Z", "start_reason": "created", "stats": map[string]any{"nodes": 21, "done": 21, "failed": 0}},
+		},
+	}
+	f := newFakeAPI(t, routes)
+	t.Setenv("GRAPH_API_KEY", "test-key")
+	c := newClient(f.URL, apiKey("test-key"))
+	o := &overlays{}
+	o.refresh(context.Background(), c, "g1")
+	if l := headerLine(o.snapshot(), 400); !strings.Contains(l, "epoch 3 of 20 · 2 completed") {
+		t.Fatalf("header = %q", l)
+	}
+}
