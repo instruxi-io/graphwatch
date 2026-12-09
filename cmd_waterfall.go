@@ -19,9 +19,11 @@ func init() {
 	}
 }
 
-// watchWaterfall is --layout waterfall (and w in the picker): the watch view
-// opens on the waterfall instead of the graph. w swaps between the two.
-var watchWaterfall bool
+// watchPane is --layout waterfall or tree (and w or T in the picker): the
+// watch view opens on that pane instead of the graph. "" opens on the graph.
+var watchPane string
+
+func (p *waterfallPane) setOpen(o bool) { p.mu.Lock(); p.open = o; p.mu.Unlock() }
 
 const waterfallUsage = "usage: graphwatch waterfall [--json] [--follow] [--linear] [--interval <s>] [--width <n>] <graph>"
 

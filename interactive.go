@@ -32,7 +32,7 @@ type pickerState struct {
 	cursor    int  // index into visible()
 	height    int  // list rows that fit on screen
 	// Result of the last key: what the caller should do next.
-	action  string // "", "watch", "mycelium", "waterfall", "tail", "refresh", "quit"
+	action  string // "", "watch", "mycelium", "waterfall", "tree", "tail", "refresh", "quit"
 	chosen  pickerRow
 	message string
 }
@@ -111,6 +111,8 @@ func pickerUpdate(s pickerState, key string) pickerState {
 		return pick("mycelium")
 	case "w":
 		return pick("waterfall")
+	case "T":
+		return pick("tree")
 	case "t":
 		return pick("tail")
 	case "r":
@@ -154,7 +156,7 @@ func renderPicker(s pickerState, w, h int) []string {
 	if len(vis) == 0 {
 		lines = append(lines, "  (no graphs match)")
 	}
-	foot := "↑/↓ j/k move  / filter  enter watch  m mycelium  w waterfall  t tail  r refresh  q quit"
+	foot := "↑/↓ j/k move  / filter  enter watch  m mycelium  w waterfall  T tree  t tail  r refresh  q quit"
 	if s.filtering {
 		foot = "filter: " + s.filter + "_   (enter keeps, esc clears)"
 	} else if s.filter != "" {
@@ -294,6 +296,8 @@ func parseKeys(b []byte) []string {
 			}
 		case c == '\r' || c == '\n':
 			out = append(out, "enter")
+		case c == '\t':
+			out = append(out, "tab")
 		case c == 0x7f || c == 0x08:
 			out = append(out, "backspace")
 		case c == 3:
@@ -387,11 +391,11 @@ func runPicker(keyFile, base string, fps int, continuous bool, keys <-chan strin
 			case "refresh":
 				st.message = "loading…"
 				reload()
-			case "watch", "mycelium", "waterfall":
+			case "watch", "mycelium", "waterfall", "tree":
 				os.Stdout.WriteString(altOff)
-				watchWaterfall = st.action == "waterfall"
+				watchPane = map[string]string{"waterfall": "waterfall", "tree": "tree"}[st.action]
 				launchWatch(ctx, c, st.chosen, st.action == "mycelium", fps, continuous, keys)
-				watchWaterfall = false
+				watchPane = ""
 				os.Stdout.WriteString(altOn)
 				st.message = ""
 			case "tail":

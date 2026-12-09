@@ -394,11 +394,16 @@ func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCel
 // wfWindow clips rows to h lines: the header stays, the node rows scroll.
 // It returns the lines and the scroll it settled on.
 func wfWindow(rows [][]wfCell, h, scroll int) ([][]wfCell, int) {
+	return wfWindowHead(rows, h, scroll, wfHeaderRows)
+}
+
+// wfWindowHead is wfWindow for a pane whose first head rows stay put.
+func wfWindowHead(rows [][]wfCell, h, scroll, head int) ([][]wfCell, int) {
 	if h <= 0 || len(rows) <= h {
 		return rows, 0
 	}
-	body := rows[wfHeaderRows:]
-	room := h - wfHeaderRows
+	body := rows[head:]
+	room := h - head
 	if room < 1 {
 		return rows[:h], 0
 	}
@@ -408,7 +413,7 @@ func wfWindow(rows [][]wfCell, h, scroll int) ([][]wfCell, int) {
 	if scroll < 0 {
 		scroll = 0
 	}
-	out := append([][]wfCell{}, rows[:wfHeaderRows]...)
+	out := append([][]wfCell{}, rows[:head]...)
 	return append(out, body[scroll:scroll+room]...), scroll
 }
 
