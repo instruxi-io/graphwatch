@@ -70,7 +70,7 @@ func TestWaterfallScaleIsMonotonic(t *testing.T) {
 }
 
 func TestWaterfallRendersRows(t *testing.T) {
-	lines := wfLines(renderWaterfall(wfSample(), "demo", 100, false), false)
+	lines := wfLines(renderWaterfall(wfSample(), nil, "demo", 100, false), false)
 	out := strings.Join(lines, "\n")
 	for _, want := range []string{"demo", "waterfall", "4 nodes", "critical path 15m00s", "idle folded",
 		"◆ spec", "◆ build", "waits on build", "░", "█", "▒", "┊"} {
@@ -89,7 +89,7 @@ func TestWaterfallRendersRows(t *testing.T) {
 			t.Errorf("line %d has an escape with colour off", i)
 		}
 	}
-	if !strings.Contains(wfLines(renderWaterfall(wfSample(), "demo", 100, false), true)[3], "\x1b[") {
+	if !strings.Contains(wfLines(renderWaterfall(wfSample(), nil, "demo", 100, false), true)[3], "\x1b[") {
 		t.Error("colour on: want SGR sequences")
 	}
 }
@@ -100,25 +100,25 @@ func TestWaterfallShortSegmentKeepsACell(t *testing.T) {
 		{Key: "long", Segments: []apiTimelineSegment{{Kind: "work", Actor: "human", From: wfT(0), To: wfP(540)}}},
 		{Key: "blip", Segments: []apiTimelineSegment{{Kind: "work", Actor: "agent", From: wfT(300), To: func() *time.Time { t := wfT(300).Add(time.Second); return &t }()}}},
 	}}
-	lines := wfLines(renderWaterfall(tl, "t", 80, true), false)
+	lines := wfLines(renderWaterfall(tl, nil, "t", 80, true), false)
 	if !strings.Contains(lines[wfHeaderRows+1], "█") {
 		t.Fatalf("the short run vanished: %q", lines[wfHeaderRows+1])
 	}
 }
 
 func TestWaterfallEmptyAndControlCharacters(t *testing.T) {
-	out := strings.Join(wfLines(renderWaterfall(apiTimeline{}, "t", 80, false), false), "\n")
+	out := strings.Join(wfLines(renderWaterfall(apiTimeline{}, nil, "t", 80, false), false), "\n")
 	if !strings.Contains(out, "nothing on the timeline yet") {
 		t.Fatalf("empty timeline: %s", out)
 	}
 	tl := apiTimeline{Nodes: []apiTimelineNode{{Key: "a\x1b[2Jb", Status: "open"}}}
-	if strings.ContainsRune(strings.Join(wfLines(renderWaterfall(tl, "t", 80, false), false), "\n"), 0x1b) {
+	if strings.ContainsRune(strings.Join(wfLines(renderWaterfall(tl, nil, "t", 80, false), false), "\n"), 0x1b) {
 		t.Fatal("a raw escape from the API reached the terminal")
 	}
 }
 
 func TestWaterfallWindowScrolls(t *testing.T) {
-	rows := renderWaterfall(wfSample(), "demo", 100, false)
+	rows := renderWaterfall(wfSample(), nil, "demo", 100, false)
 	win, scroll := wfWindow(rows, wfHeaderRows+2, 99)
 	if len(win) != wfHeaderRows+2 || scroll != 2 {
 		t.Fatalf("got %d rows at scroll %d, want %d at 2", len(win), scroll, wfHeaderRows+2)

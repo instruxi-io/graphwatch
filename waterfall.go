@@ -249,11 +249,41 @@ func (tl apiTimeline) wfRowTime(n apiTimelineNode) float64 {
 }
 
 // wfHeaderRows is how many rows renderWaterfall draws above the first node.
-const wfHeaderRows = 3
+const wfHeaderRows = 4
+
+// wfStatCols picks the figure columns that fit beside the bars: the row's
+// wall time always, then what it ran, spent and waited as the terminal widens.
+func wfStatCols(w int, st *graphStats) []string {
+	cols := []string{"wall"}
+	if st == nil {
+		return cols
+	}
+	if w >= 96 {
+		cols = append(cols, "run", "tokens")
+	}
+	if w >= 118 {
+		cols = append(cols, "wait", "cost")
+	}
+	if w >= 134 {
+		cols = append(cols, "model")
+	}
+	return cols
+}
+
+// wfPutR writes s so that it ends just before column end.
+func wfPutR(row []wfCell, end int, s string, col rgb) {
+	wfPut(row, end-utf8.RuneCountInString(s), s, col, false)
+}
+
+// wfStatValue is one node's text for a figure column.
+func wfStatValue(st *graphStats, id, col string) string {
+	wait, run, tok, cost, model := st.statCells(id)
+	return map[string]string{"wait": wait, "run": run, "tokens": tok, "cost": cost, "model": model}[col]
+}
 
 // renderWaterfall draws the timeline into w columns. It returns every row
 // (header first); the caller clips to its height and scrolls the node rows.
-func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCell {
+func renderWaterfall(tl apiTimeline, st *graphStats, title string, w int, linear bool) [][]wfCell {
 	if w < 40 {
 		w = 40
 	}
@@ -276,9 +306,10 @@ func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCel
 	if keyW > w/3 {
 		keyW = w / 3
 	}
-	const stateW, durW = 9, 7
+	const stateW, colW = 9, 8
+	cols := wfStatCols(w, st)
 	bar0 := 2 + keyW + 1 + stateW + 1
-	barW := w - bar0 - 1 - durW
+	barW := w - bar0 - colW*len(cols)
 	if barW < 8 {
 		barW = 8
 	}
@@ -308,7 +339,15 @@ func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCel
 		wfPut(sum, x, "  ┊ idle folded", wfDim, false)
 	}
 	rows = append(rows, sum)
-	// Row 3: the axis, labelled with elapsed time at each end and in the middle.
+	// Row 3: what it cost, from the service's own totals.
+	spent := blank()
+	if line := st.totalsLine(); line != "" {
+		wfPut(spent, 0, wfClip(line, w), wfText, false)
+	} else {
+		wfPut(spent, 0, "run time and tokens: not loaded", wfDim, false)
+	}
+	rows = append(rows, spent)
+	// Row 4: the axis, labelled with elapsed time at each end and in the middle.
 	axis := blank()
 	wfPut(axis, 2, "node", wfDim, false)
 	wfPut(axis, 2+keyW+1, "state", wfDim, false)
@@ -333,7 +372,9 @@ func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCel
 			wfPut(axis, bar0+barW-l, lbl, wfDim, false)
 		}
 	}
-	wfPut(axis, bar0+barW+1, "   time", wfDim, false)
+	for i, c := range cols {
+		wfPutR(axis, bar0+barW+colW*(i+1), c, wfDim)
+	}
 	rows = append(rows, axis)
 
 	for _, n := range tl.Nodes {
@@ -344,8 +385,8 @@ func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCel
 		}
 		row[0] = wfCell{mark, wfCrit, false}
 		wfPut(row, 2, wfClip(clean(n.Key), keyW), keyCol, n.Live)
-		st, stCol := wfStateLook(n)
-		wfPut(row, 2+keyW+1, wfClip(clean(st), stateW), stCol, false)
+		state, stateCol := wfStateLook(n)
+		wfPut(row, 2+keyW+1, wfClip(clean(state), stateW), stateCol, false)
 		for g := range gaps {
 			row[bar0+g] = wfCell{'┊', wfDim, false}
 		}
@@ -377,9 +418,16 @@ func renderWaterfall(tl apiTimeline, title string, w int, linear bool) [][]wfCel
 				row[bar0+i] = wfCell{r, col, false}
 			}
 		}
-		if t := tl.wfRowTime(n); t > 0 {
-			d := wfDur(t)
-			wfPut(row, w-utf8.RuneCountInString(d), d, wfDim, false)
+		for i, c := range cols {
+			val, col := "", wfDim
+			if c == "wall" {
+				if t := tl.wfRowTime(n); t > 0 {
+					val = wfDur(t)
+				}
+			} else if val = wfStatValue(st, n.NodeID, c); c == "tokens" || c == "cost" {
+				col = wfText
+			}
+			wfPutR(row, bar0+barW+colW*(i+1), wfClip(val, colW-1), col)
 		}
 		rows = append(rows, row)
 	}

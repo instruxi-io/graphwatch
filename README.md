@@ -97,13 +97,21 @@ gh attestation verify graphwatch-darwin-arm64 --repo instruxi-io/graphwatch
   network panel draws requests. One row per node on a shared time axis: `░`
   queued, `█` work (agent or person), `▒` waiting on a person, `◆` on the
   critical path. Long idle stretches fold to one `┊` column (`l` shows true
-  proportions). `w` swaps it with the graph at any time.
+  proportions). `w` swaps it with the graph at any time. Beside each bar:
+  the row's wall time, then run time, tokens, wait, cost and model as the
+  terminal widens.
 - **tree** (`--layout tree`): the plan as a git-style graph, one node per
   line, read top to bottom. A node that others wait on owns a rail running
   down to the last of them, and a dependent's line joins every rail it waits
   on, the way a merge commit joins its parents. Nodes that unblock exactly the
   same work share one rail. At most twelve rails are drawn side by side; a
-  dependent says how many of its prerequisites are not drawn.
+  dependent says how many of its prerequisites are not drawn. Each node
+  carries its run time, wait, tokens, cost and model.
+
+Both the waterfall and the tree print the graph's totals under the title (time
+run, time waited, tokens, cost), read from `GET /graphs/{id}/stats`. A node
+whose runs reported no usage reads `n/r`, never 0, and the totals line says
+when it is only a floor.
 
 Rendering is a Braille sub-pixel canvas (2 by 4 dots per cell) under a text
 layer. Colours are 24-bit, quantised to 16 levels per channel, and only changed

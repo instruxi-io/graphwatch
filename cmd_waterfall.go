@@ -34,6 +34,7 @@ type waterfallPane struct {
 	open   bool
 	have   bool
 	tl     apiTimeline
+	stats  *statsBox // run time and tokens per node; nil draws without them
 	err    string
 	scroll int
 	linear bool
@@ -103,7 +104,7 @@ func (p *waterfallPane) frame(title string, w, h int, keys string) string {
 		}
 		return wfFrame([][]wfCell{row}, w, h, footer)
 	}
-	rows, scroll := wfWindow(renderWaterfall(p.tl, title, w, p.linear), h-1, p.scroll)
+	rows, scroll := wfWindow(renderWaterfall(p.tl, p.stats.get(), title, w, p.linear), h-1, p.scroll)
 	p.scroll = scroll
 	return wfFrame(rows, w, h, footer)
 }
@@ -126,6 +127,52 @@ func startWaterfall(ctx context.Context, c *client, graphID string, p *waterfall
 					return
 				}
 				p.set(tl, err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-refresh:
+			case <-tick:
+			}
+		}
+	}()
+	return poke
+}
+
+// statsBox holds the last stats read for the panes that draw run time and
+// tokens. A nil box, or one never filled, draws the views without figures.
+type statsBox struct {
+	mu sync.Mutex
+	st *graphStats
+}
+
+func (b *statsBox) get() *graphStats {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.st
+}
+
+// startStats reads the stats while want() says a pane that draws them is
+// open: on every poke and on the shared tick. A failed read keeps the last one.
+func startStats(ctx context.Context, c *client, graphID string, b *statsBox, want func() bool, tick <-chan struct{}) (poke func()) {
+	refresh := make(chan struct{}, 1)
+	poke = func() {
+		select {
+		case refresh <- struct{}{}:
+		default:
+		}
+	}
+	go func() {
+		for {
+			if want() {
+				if st, err := c.stats(ctx, graphID); err == nil {
+					b.mu.Lock()
+					b.st = st
+					b.mu.Unlock()
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -183,7 +230,11 @@ func runWaterfall(ctx context.Context, env *cliEnv, args []string) int {
 			width, _ = termSize()
 		}
 	}
-	for _, line := range wfLines(renderWaterfall(tl, args[0], width, linear), env.useColor()) {
+	st, err := env.client.stats(ctx, id)
+	if err != nil { // the bars are still worth printing without the figures
+		fmt.Fprintln(env.errOut, "graphwatch: run time and tokens not loaded:", reportMsg(err))
+	}
+	for _, line := range wfLines(renderWaterfall(tl, st, args[0], width, linear), env.useColor()) {
 		fmt.Fprintln(env.out, line)
 	}
 	return exitOK
@@ -196,8 +247,9 @@ const waterfallKeys = "arrows/jk scroll · l linear axis · q quit"
 func followWaterfall(ctx context.Context, c *client, graphID, title string, linear bool, every time.Duration) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := &waterfallPane{open: true, linear: linear}
+	p := &waterfallPane{open: true, linear: linear, stats: &statsBox{}}
 	tick := make(chan struct{}, 1)
+	statTick := make(chan struct{}, 1)
 	go func() {
 		t := time.NewTicker(every)
 		defer t.Stop()
@@ -206,14 +258,17 @@ func followWaterfall(ctx context.Context, c *client, graphID, title string, line
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				select {
-				case tick <- struct{}{}:
-				default:
+				for _, ch := range []chan struct{}{tick, statTick} {
+					select {
+					case ch <- struct{}{}:
+					default:
+					}
 				}
 			}
 		}
 	}()
 	startWaterfall(ctx, c, graphID, p, tick)
+	startStats(ctx, c, graphID, p.stats, func() bool { return true }, statTick)
 	var keys <-chan string
 	if undo, err := sttyRaw(); err == nil {
 		defer undo()

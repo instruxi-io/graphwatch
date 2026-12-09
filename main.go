@@ -247,8 +247,10 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	}
 	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring)
 	// The waterfall: w swaps the graph for the timeline. It reads only while open.
-	wf := &waterfallPane{open: watchPane == "waterfall"}
+	stats := &statsBox{}
+	wf := &waterfallPane{open: watchPane == "waterfall", stats: stats}
 	tr := &treePane{open: watchPane == "tree"}
+	statsPoke := startStats(ctx, c, *graphID, stats, func() bool { return wf.isOpen() || tr.isOpen() }, pace.subscribe())
 	wfPoke := startWaterfall(ctx, c, *graphID, wf, pace.subscribe())
 	v.insp = newInspector()
 	v.ask = newWatchAsker(ctx, c, *graphID, v, needs, func() { poke(); ovPoke(); needsPoke() })
@@ -259,6 +261,7 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 			poke()
 			needsPoke()
 			wfPoke()
+			statsPoke()
 			if ov != nil {
 				ov.stream(ev)
 				ovPoke()
@@ -325,6 +328,7 @@ loop:
 				case "waterfall":
 					wfPoke()
 				}
+				statsPoke()
 				scr.reset()
 			}
 			closePanes := func() { wf.setOpen(false); tr.setOpen(false); scr.reset() }
@@ -402,7 +406,7 @@ loop:
 			case wf.isOpen():
 				frame = wf.frame(g.Slug, w, h, "tab next layout · w back to the graph · "+waterfallKeys)
 			case tr.isOpen():
-				frame = tr.frame(v, g.Slug, w, h, "tab next layout · t back to the graph · arrows/jk scroll · q quit")
+				frame = tr.frame(v, stats.get(), g.Slug, w, h, "tab next layout · t back to the graph · arrows/jk scroll · q quit")
 			}
 			if out := scr.diff(frame); out != "" {
 				os.Stdout.WriteString(out)

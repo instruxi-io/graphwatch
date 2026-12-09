@@ -19,7 +19,7 @@ func treeText(t *testing.T, ns []apiNode, es []apiEdge, w int) []string {
 	t.Helper()
 	v := newView()
 	v.apply(ns, es)
-	return wfLines(v.treeRows("plan", w), false)
+	return wfLines(v.treeRows(nil, "plan", w), false)
 }
 
 // The whole drawing for a plan with a fork, a merge across a passing rail and
@@ -62,7 +62,7 @@ func TestTreeHeaderAndReady(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if empty := strings.Join(wfLines(renderTree(nil, func(*gnode) bool { return false }, "t", 80), false), "\n"); !strings.Contains(empty, "no nodes yet") {
+	if empty := strings.Join(wfLines(renderTree(nil, func(*gnode) bool { return false }, nil, "t", 80), false), "\n"); !strings.Contains(empty, "no nodes yet") {
 		t.Fatalf("empty graph: %s", empty)
 	}
 }
@@ -119,7 +119,7 @@ func TestTreePaneScrolls(t *testing.T) {
 	if p.key("q", 4) || p.key("t", 4) {
 		t.Fatal("q and t are not scroll keys")
 	}
-	f := p.frame(v, "plan", 80, 10, "keys")
+	f := p.frame(v, nil, "plan", 80, 12, "keys")
 	if !strings.Contains(f, "keys") || strings.Contains(f, "contract") {
 		t.Fatal("the frame should carry the footer and be scrolled past the first node")
 	}

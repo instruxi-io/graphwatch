@@ -13,7 +13,7 @@ func init() {
 	}
 }
 
-// runTree prints the tree layout once. Read-only: three GETs.
+// runTree prints the tree layout once. Read-only: GETs only.
 func runTree(ctx context.Context, env *cliEnv, args []string) int {
 	if len(args) != 1 {
 		fmt.Fprintln(env.errOut, "usage: graphwatch tree [--cols <n>] <graph>")
@@ -52,7 +52,11 @@ func runTree(ctx context.Context, env *cliEnv, args []string) int {
 			width, _ = termSize()
 		}
 	}
-	for _, line := range wfLines(v.treeRows(g.Slug, width), env.useColor()) {
+	st, err := env.client.stats(ctx, id)
+	if err != nil { // the rails are still worth printing without the figures
+		fmt.Fprintln(env.errOut, "graphwatch: run time and tokens not loaded:", reportMsg(err))
+	}
+	for _, line := range wfLines(v.treeRows(st, g.Slug, width), env.useColor()) {
 		fmt.Fprintln(env.out, line)
 	}
 	return exitOK
