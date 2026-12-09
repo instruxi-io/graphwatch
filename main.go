@@ -86,7 +86,7 @@ func watchMain() {
 		fmt.Fprintln(os.Stderr, "\nkeys: arrows/hjkl select a node, enter inspect, n needs-you panel (enter goes to the node),")
 		fmt.Fprintln(os.Stderr, "      a answer the selected item or node: choose, note, then a y/N confirm; q/esc quit")
 		fmt.Fprintln(os.Stderr, "      enter on a ◆ group opens it, x folds it back, X folds every opened group, c condensing on/off,")
-		fmt.Fprintln(os.Stderr, "      w waterfall (the plan's timeline, one bar per node; w again returns)")
+		fmt.Fprintln(os.Stderr, "      layouts switch in place: tab cycles layers, mycelium, waterfall; m mycelium, w waterfall (again returns to layers)")
 		fmt.Fprintln(os.Stderr, "\nflags:")
 		flag.PrintDefaults()
 	}
@@ -306,6 +306,16 @@ loop:
 		case <-ctx.Done():
 			break loop
 		case k := <-keys:
+			// Layouts switch in place: tab cycles layers, mycelium, waterfall;
+			// m and w go straight to one (again returns to layers).
+			if wf.isOpen() && (k == "m" || k == "tab") {
+				wf.mu.Lock()
+				wf.open = false
+				wf.mu.Unlock()
+				v.setMycelium(k == "m")
+				scr.reset()
+				continue
+			}
 			if wf.key(k, h-wfHeaderRows-2) {
 				if !wf.isOpen() {
 					scr.reset()
@@ -322,7 +332,12 @@ loop:
 			if v.ask.key(k, v.selectedKey()) { // first, so a w typed into a note stays in the note
 				continue
 			}
-			if k == "w" {
+			if k == "m" || (k == "tab" && !v.isMycelium()) {
+				v.setMycelium(!v.isMycelium())
+				scr.reset()
+				continue
+			}
+			if k == "w" || k == "tab" {
 				wf.mu.Lock()
 				wf.open = true
 				wf.mu.Unlock()

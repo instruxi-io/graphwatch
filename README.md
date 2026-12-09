@@ -361,7 +361,9 @@ of the graph. The header still counts every node.
 | `enter` on a `◆` | open the group: its nodes fan out of it and the selection moves to its first |
 | `x` | fold the selected node's open group back into one `◆` |
 | `X` | fold every group you opened, wherever the selection is |
-| `w` | swap the graph for the waterfall (the plan's timeline); `w` or esc returns |
+| `tab` | switch layout in place: layers, then mycelium, then waterfall, then layers again |
+| `m` | mycelium layout; `m` again returns to layers |
+| `w` | waterfall (the plan's timeline); `w` or esc returns to the graph |
 | `c` | condensing off (every node drawn) or back on (every open group folds) |
 
 Going to a node inside a group (from the needs-you panel, say) opens that

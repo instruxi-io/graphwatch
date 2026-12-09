@@ -294,6 +294,8 @@ func parseKeys(b []byte) []string {
 			}
 		case c == '\r' || c == '\n':
 			out = append(out, "enter")
+		case c == '\t':
+			out = append(out, "tab")
 		case c == 0x7f || c == 0x08:
 			out = append(out, "backspace")
 		case c == 3:
