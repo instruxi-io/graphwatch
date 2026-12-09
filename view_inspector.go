@@ -29,6 +29,7 @@ func inspectorLines(st inspState, width int) []string {
 		state += " · open review item"
 	}
 	add("%s", state)
+	add("%s", assignedLine(n))
 	d := parseInspNodeData(n.Data)
 	if d.Tier != "" {
 		src := d.TierSource
@@ -102,6 +103,21 @@ func inspectorLines(st inspState, width int) []string {
 		}
 	}
 	return out
+}
+
+// assignedLine says whose work the node is: the agent or person by name, the
+// group, and whether the assignment only advises (advisory) or reserves the
+// node. A node nobody owns says so, rather than saying nothing.
+func assignedLine(n apiNodeFull) string {
+	who := n.Assignee.short()
+	if who == "" {
+		return "unassigned"
+	}
+	line := "assigned " + who
+	if n.AssignmentMode != "" {
+		line += " · " + n.AssignmentMode
+	}
+	return line
 }
 
 func clip(s string, width int) string {

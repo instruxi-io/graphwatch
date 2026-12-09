@@ -231,12 +231,29 @@ func (in *inspector) snapshot() (inspState, bool) {
 // loadFromAPI is the real loader: node, its latest run with verdicts and
 // votes, and its route. Each failure lands in the panel, not in a crash.
 func loadFromAPI(c *client, graphID string) func(context.Context, string) inspState {
+	// Who is who changes rarely: read the graph's members at most every two
+	// minutes, and keep the last good map when a read fails.
+	var nmu sync.Mutex
+	var names map[string]string
+	var namesAt time.Time
+	namesNow := func(ctx context.Context) map[string]string {
+		nmu.Lock()
+		defer nmu.Unlock()
+		if names == nil || time.Since(namesAt) > 2*time.Minute {
+			if m := c.accountNames(ctx, graphID); m != nil {
+				names = m
+			}
+			namesAt = time.Now()
+		}
+		return names
+	}
 	return func(ctx context.Context, nodeID string) inspState {
 		var st inspState
 		if nodes, err := c.nodesFull(ctx, graphID); err == nil {
 			for _, n := range nodes {
 				if n.ID == nodeID {
 					st.Node = n
+					st.Node.Assignee = n.Assignee.named(namesNow(ctx))
 				}
 			}
 		}
