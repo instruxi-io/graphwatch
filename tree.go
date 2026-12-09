@@ -19,7 +19,10 @@ import (
 const treeMaxLanes = 12
 
 // treeHeaderRows is how many rows renderTree draws above the first step.
-const treeHeaderRows = 2
+const treeHeaderRows = 4
+
+// treeStatCols are the figure columns drawn after a node's state.
+var treeStatCols = []string{"run", "wait", "tokens", "cost", "model"}
 
 var treeLaneCols = []rgb{
 	{64, 196, 160}, {120, 170, 250}, {250, 190, 60}, {206, 140, 250},
@@ -89,7 +92,7 @@ func treeBox(up, down, left, right bool) rune {
 // renderTree draws nodes as a git-style graph into w columns. ready says
 // whether an unstarted node could start now. It returns every row (the two
 // header rows first); the caller clips and scrolls.
-func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, title string, w int) [][]wfCell {
+func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, st *graphStats, title string, w int) [][]wfCell {
 	if w < 40 {
 		w = 40
 	}
@@ -231,12 +234,30 @@ func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, title string, 
 		keyW = max(keyW, utf8.RuneCountInString(nodes[id].key))
 	}
 	keyW = min(keyW, max(12, w-gutter-12))
+	// Figures sit in fixed columns right of the state, as many as fit.
+	const stateW, colW = 9, 8
+	stat0 := gutter + keyW + 2 + stateW
+	var cols []string
+	if st != nil {
+		for i, c := range treeStatCols {
+			if stat0+colW*(i+1) <= w {
+				cols = append(cols, c)
+			}
+		}
+	}
 
 	var out [][]wfCell
 	head := blank()
 	x := wfPut(head, 0, wfClip(clean(title), w/3), wfText, true)
 	wfPut(head, x, fmt.Sprintf("  tree  %d nodes  %d done  %d steps", len(rowOf), doneAll, len(steps)), wfDim, false)
 	out = append(out, head)
+	spent := blank()
+	if line := st.totalsLine(); line != "" {
+		wfPut(spent, 0, wfClip(line, w), wfText, false)
+	} else {
+		wfPut(spent, 0, "run time and tokens: not loaded", wfDim, false)
+	}
+	out = append(out, spent)
 	legend := blank()
 	x = wfPut(legend, 0, "● done  ", rgb{64, 196, 160}, false)
 	x = wfPut(legend, x, "◐ running  ", rgb{252, 186, 30}, false)
@@ -246,6 +267,13 @@ func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, title string, 
 	x = wfPut(legend, x, "◈ review   ", rgb{250, 190, 60}, false)
 	wfPut(legend, x, "a line down from a node runs to everything that waits on it", wfDim, false)
 	out = append(out, legend)
+	titles := blank()
+	wfPut(titles, gutter, "node", wfDim, false)
+	wfPut(titles, gutter+keyW+2, "state", wfDim, false)
+	for i, c := range cols {
+		wfPutR(titles, stat0+colW*(i+1), c, wfDim)
+	}
+	out = append(out, titles)
 
 	laneCol := func(l int) rgb { return treeLaneCols[l%len(treeLaneCols)] }
 	for row, ln := range lines {
@@ -323,9 +351,16 @@ func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, title string, 
 		}
 		x := wfPut(cells, gutter, wfClip(clean(n.key), keyW), wfText, n.status == "running")
 		x = max(x, gutter+keyW) + 2
-		x = wfPut(cells, x, state, dotCol, false)
+		wfPut(cells, x, state, dotCol, false)
+		for i, c := range cols {
+			col := wfDim
+			if c == "tokens" || c == "cost" {
+				col = wfText
+			}
+			wfPutR(cells, stat0+colW*(i+1), wfClip(wfStatValue(st, ln.id, c), colW-1), col)
+		}
 		if hidden > 0 {
-			wfPut(cells, x, fmt.Sprintf("  +%d not drawn", hidden), wfDim, false)
+			wfPut(cells, stat0+colW*len(cols)+2, fmt.Sprintf("+%d not drawn", hidden), wfDim, false)
 		}
 		out = append(out, cells)
 	}
@@ -377,14 +412,14 @@ func (p *treePane) key(k string, page int) bool {
 
 // treeRows draws the view's current nodes as the tree layout. It reads every
 // node, not the condensed ones: a folded group would hide the branches.
-func (v *view) treeRows(title string, w int) [][]wfCell {
+func (v *view) treeRows(st *graphStats, title string, w int) [][]wfCell {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return renderTree(v.nodes, v.ready, title, w)
+	return renderTree(v.nodes, v.ready, st, title, w)
 }
 
-func (p *treePane) frame(v *view, title string, w, h int, keys string) string {
-	rows := v.treeRows(title, w)
+func (p *treePane) frame(v *view, st *graphStats, title string, w, h int, keys string) string {
+	rows := v.treeRows(st, title, w)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	win, scroll := wfWindowHead(rows, h-1, p.scroll, treeHeaderRows)
