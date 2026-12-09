@@ -42,3 +42,24 @@ func TestTabIsAKey(t *testing.T) {
 		t.Fatalf("parseKeys = %v, want [tab m]", got)
 	}
 }
+
+func TestTabCyclesEveryLayout(t *testing.T) {
+	seen := []string{"layers"}
+	for cur := nextLayout("layers"); cur != "layers"; cur = nextLayout(cur) {
+		seen = append(seen, cur)
+		if len(seen) > 8 {
+			t.Fatal("the cycle never returns to layers")
+		}
+	}
+	if !reflect.DeepEqual(seen, []string{"layers", "mycelium", "waterfall", "tree"}) {
+		t.Fatalf("cycle = %v", seen)
+	}
+	v, wf, tr := newView(), &waterfallPane{}, &treePane{}
+	if layoutNow(v, wf, tr) != "layers" {
+		t.Fatal("a fresh view is layered")
+	}
+	tr.setOpen(true)
+	if layoutNow(v, wf, tr) != "tree" {
+		t.Fatal("an open tree pane is the layout showing")
+	}
+}

@@ -98,6 +98,12 @@ gh attestation verify graphwatch-darwin-arm64 --repo instruxi-io/graphwatch
   queued, `█` work (agent or person), `▒` waiting on a person, `◆` on the
   critical path. Long idle stretches fold to one `┊` column (`l` shows true
   proportions). `w` swaps it with the graph at any time.
+- **tree** (`--layout tree`): the plan as a git-style graph, one node per
+  line, read top to bottom. A node that others wait on owns a rail running
+  down to the last of them, and a dependent's line joins every rail it waits
+  on, the way a merge commit joins its parents. Nodes that unblock exactly the
+  same work share one rail. At most twelve rails are drawn side by side; a
+  dependent says how many of its prerequisites are not drawn.
 
 Rendering is a Braille sub-pixel canvas (2 by 4 dots per cell) under a text
 layer. Colours are 24-bit, quantised to 16 levels per channel, and only changed
@@ -127,7 +133,7 @@ cells are written each frame.
 | `--stay` | false | keep watching after the plan completes |
 | `--fps` | 15 | frames per second (only changed cells are sent) |
 | `--motion` | events | `events`: motion follows graph events and a quiet graph stops drawing; `continuous`: running nodes pulse |
-| `--layout` | layers | `layers`, `mycelium` or `waterfall` |
+| `--layout` | layers | `layers`, `mycelium`, `waterfall` or `tree` |
 | `--condense` | 8 | layered view: draw each connected group of at least this many finished nodes as one `◆` node; `0` draws every node (see [condensing](#watch-view-condensing-finished-work)) |
 | `--read-only` | false | write nothing: the watch view drops its answer key (`a`) and has no writer; `n` still lists what needs you |
 | `--no-bell` | false | do not ring the terminal bell (`\a`) when a new item needs you |
@@ -184,6 +190,7 @@ move the cursor or clear your screen; `--json` output is untouched.
 | `graphwatch recall` | search a graph's memory (its observations): `--q` text, `--node` key or id, `--file` path, `--kind`, `--since` (a positive window such as `30m`, `2h` or `3d`, applied to created_at; zero or negative exits 2; not applied with `--json`), `--sort` (`rank` or `time`; rank keeps the server's order, time is newest first; not applied with `--json`). `--since` and `--sort time` read the result set 50 hits a page, up to 500 hits, then filter, sort and cut to `--limit`; if the 500 bound is reached a note on stderr says so, and the global `--limit` (at most 50 for recall, otherwise exit 2); prints kind, node, created_at, run id and the first line of each body, `--json` for the raw payload | `graphwatch recall --q sqlite --limit 5 <graph>` |
 | `graphwatch context` | a graph's context pack: sha256, size, build time and whether recall is enabled | `graphwatch context <graph>` |
 | `graphwatch tail` | follow a graph's event stream as text; `--cursor` resumes from a cursor, `--save-cursor` resumes next run | `graphwatch tail --save-cursor <graph>` |
+| `graphwatch tree` | a graph as a git-style tree, printed once: one node per line with branch and merge rails; `--cols` sets the columns | `graphwatch tree <graph>` |
 | `graphwatch waterfall` | a graph's timeline as a waterfall, like a browser's network panel: one row per node on a shared time axis, `░` queued, `█` work (agent or person), `▒` waiting on a person, `◆` on the critical path; long idle stretches fold to one `┊` column unless `--linear`; `--follow` keeps it live, re-reading every `--interval` seconds (default 5); `--width` sets the columns when printing once; `--json` prints the service's timeline | `graphwatch waterfall --follow <graph>` |
 | `graphwatch help` | list commands, or describe one | `graphwatch help runs` |
 
@@ -316,6 +323,7 @@ input `attend` exits 0, so it can be piped.
 | `enter` | watch the graph (layers) |
 | `m` | watch the graph as mycelium |
 | `w` | watch the graph as a waterfall |
+| `T` | watch the graph as a tree |
 | `t` | tail the graph's events |
 | `r` | refresh the list |
 | `q` / `esc` | quit |
@@ -361,7 +369,8 @@ of the graph. The header still counts every node.
 | `enter` on a `◆` | open the group: its nodes fan out of it and the selection moves to its first |
 | `x` | fold the selected node's open group back into one `◆` |
 | `X` | fold every group you opened, wherever the selection is |
-| `tab` | switch layout in place: layers, then mycelium, then waterfall, then layers again |
+| `tab` | switch layout in place: layers, then mycelium, then waterfall, then tree, then layers again |
+| `t` | tree layout (git-style rails); `t` or esc returns to the graph |
 | `m` | mycelium layout; `m` again returns to layers |
 | `w` | waterfall (the plan's timeline); `w` or esc returns to the graph |
 | `c` | condensing off (every node drawn) or back on (every open group folds) |

@@ -9,6 +9,7 @@
 //	GRAPH_API_KEY=… go run . --demo          # grow a plan and work it
 //	go run . --demo --layout mycelium         # offline: a colony grows, no API needed
 //	go run . --graph <id> --layout waterfall  # the plan's timeline as bars on one time axis
+//	go run . --graph <id> --layout tree       # a git-style graph: branch and merge rails
 //
 // GRAPH_AUTH_HELPER (preferred) runs a command that prints the auth headers as
 // JSON (the Enforcer plugin's OAuth session from /enforcer:login, refreshed as
@@ -63,7 +64,7 @@ func defineWatchFlags(fs *flag.FlagSet) *watchFlags {
 	o.stay = fs.Bool("stay", false, "keep watching after the plan completes")
 	o.fps = fs.Int("fps", 15, "frames per second (only changed cells are sent)")
 	o.motion = fs.String("motion", "events", "events: motion follows graph events and a quiet graph stops drawing; continuous: running nodes pulse and stream particles every frame")
-	o.layout = fs.String("layout", "layers", "layers: top-to-bottom layers; mycelium: a radial growth view with roots at the centre; waterfall: the plan's timeline, one bar per node on a shared time axis (w swaps it with the graph)")
+	o.layout = fs.String("layout", "layers", "layers: top-to-bottom layers; mycelium: a radial growth view with roots at the centre; waterfall: the plan's timeline, one bar per node on a shared time axis; tree: a git-style graph, one node per line with branch and merge rails. tab switches layout while watching")
 	fs.BoolVar(&watchReadOnly, "read-only", false, "write nothing: hide the answer keys (a) so the watch view only reads; the needs-you panel (n) still lists")
 	fs.BoolVar(&watchNoBell, "no-bell", false, "do not ring the terminal bell when a new item needs you")
 	fs.IntVar(&watchCondense, "condense", defaultCondense, "layered view: draw each connected group of at least this many finished nodes as one node (enter opens it, x folds it, X folds every opened group, c toggles); 0 draws every node")
@@ -86,7 +87,7 @@ func watchMain() {
 		fmt.Fprintln(os.Stderr, "\nkeys: arrows/hjkl select a node, enter inspect, n needs-you panel (enter goes to the node),")
 		fmt.Fprintln(os.Stderr, "      a answer the selected item or node: choose, note, then a y/N confirm; q/esc quit")
 		fmt.Fprintln(os.Stderr, "      enter on a ◆ group opens it, x folds it back, X folds every opened group, c condensing on/off,")
-		fmt.Fprintln(os.Stderr, "      layouts switch in place: tab cycles layers, mycelium, waterfall; m mycelium, w waterfall (again returns to layers)")
+		fmt.Fprintln(os.Stderr, "      layouts switch in place: tab cycles layers, mycelium, waterfall, tree; m mycelium, w waterfall, t tree (again returns)")
 		fmt.Fprintln(os.Stderr, "\nflags:")
 		flag.PrintDefaults()
 	}
@@ -102,8 +103,8 @@ func watchMain() {
 		os.Exit(2)
 	}
 	clientTimeout = *o.timeout
-	if *layout != "layers" && *layout != "mycelium" && *layout != "waterfall" {
-		fmt.Fprintln(os.Stderr, "graphwatch: --layout must be layers, mycelium or waterfall")
+	if *layout != "layers" && *layout != "mycelium" && *layout != "waterfall" && *layout != "tree" {
+		fmt.Fprintln(os.Stderr, "graphwatch: --layout must be layers, mycelium, waterfall or tree")
 		os.Exit(2)
 	}
 	if *graphID == "" && !*demoMode && !isTerminal(os.Stdin) {
@@ -147,7 +148,10 @@ func watchMain() {
 	c.slowNote = os.Stderr // only until the first read: after that the alternate screen owns the terminal
 	v := newView()
 	v.continuous = *motion == "continuous"
-	watchWaterfall = *layout == "waterfall"
+	watchPane = ""
+	if *layout == "waterfall" || *layout == "tree" {
+		watchPane = *layout
+	}
 	if v.mycelium = *layout == "mycelium"; v.mycelium {
 		fmt.Fprintln(os.Stderr, "graphwatch: mycelium mode")
 		v.say("mycelium mode", rgb{90, 210, 170}) // the alt screen hides stderr
@@ -243,7 +247,8 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	}
 	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring)
 	// The waterfall: w swaps the graph for the timeline. It reads only while open.
-	wf := &waterfallPane{open: watchWaterfall}
+	wf := &waterfallPane{open: watchPane == "waterfall"}
+	tr := &treePane{open: watchPane == "tree"}
 	wfPoke := startWaterfall(ctx, c, *graphID, wf, pace.subscribe())
 	v.insp = newInspector()
 	v.ask = newWatchAsker(ctx, c, *graphID, v, needs, func() { poke(); ovPoke(); needsPoke() })
@@ -306,43 +311,69 @@ loop:
 		case <-ctx.Done():
 			break loop
 		case k := <-keys:
-			// Layouts switch in place: tab cycles layers, mycelium, waterfall;
-			// m and w go straight to one (again returns to layers).
-			if wf.isOpen() && (k == "m" || k == "tab") {
-				wf.mu.Lock()
-				wf.open = false
-				wf.mu.Unlock()
-				v.setMycelium(k == "m")
+			// Layouts switch in place: tab cycles them; m, w and t go straight
+			// to mycelium, the waterfall and the tree (again returns).
+			cur := layoutNow(v, wf, tr)
+			setLayout := func(name string) {
+				wf.setOpen(name == "waterfall")
+				tr.setOpen(name == "tree")
+				switch name {
+				case "layers":
+					v.setMycelium(false)
+				case "mycelium":
+					v.setMycelium(true)
+				case "waterfall":
+					wfPoke()
+				}
 				scr.reset()
-				continue
 			}
-			if wf.key(k, h-wfHeaderRows-2) {
-				if !wf.isOpen() {
-					scr.reset()
+			closePanes := func() { wf.setOpen(false); tr.setOpen(false); scr.reset() }
+			if cur == "waterfall" || cur == "tree" { // a pane covers the graph: it owns the keys
+				switch k {
+				case "tab":
+					setLayout(nextLayout(cur))
+				case "m":
+					setLayout("mycelium")
+				case "w":
+					if cur == "waterfall" {
+						closePanes()
+					} else {
+						setLayout("waterfall")
+					}
+				case "t":
+					if cur == "tree" {
+						closePanes()
+					} else {
+						setLayout("tree")
+					}
+				case "esc":
+					closePanes()
+				case "q", "ctrl-c":
+					if leave, b := watchExit(k, picker); leave {
+						back = b
+						break loop
+					}
+				default:
+					wf.key(k, h-wfHeaderRows-2)
+					tr.key(k, h-treeHeaderRows-2)
 				}
 				continue
 			}
-			if wf.isOpen() { // only q and Ctrl-C reach past the waterfall
-				if leave, b := watchExit(k, picker); leave && (k == "q" || k == "ctrl-c") {
-					back = b
-					break loop
-				}
+			if v.ask.key(k, v.selectedKey()) { // first, so a letter typed into a note stays in the note
 				continue
 			}
-			if v.ask.key(k, v.selectedKey()) { // first, so a w typed into a note stays in the note
+			switch k {
+			case "tab":
+				setLayout(nextLayout(cur))
 				continue
-			}
-			if k == "m" || (k == "tab" && !v.isMycelium()) {
-				v.setMycelium(!v.isMycelium())
-				scr.reset()
+			case "m":
+				setLayout(map[bool]string{true: "layers", false: "mycelium"}[cur == "mycelium"])
 				continue
-			}
-			if k == "w" || k == "tab" {
-				wf.mu.Lock()
-				wf.open = true
-				wf.mu.Unlock()
-				wfPoke()
-				scr.reset()
+			case "w":
+				setLayout("waterfall")
+				continue
+			case "t":
+				setLayout("tree")
 				continue
 			}
 			if v.groupKey(k) {
@@ -367,8 +398,11 @@ loop:
 			dt := now.Sub(last).Seconds()
 			last = now
 			frame := v.frame(w, h, dt) // always advanced, so the graph is current when the waterfall closes
-			if wf.isOpen() {
-				frame = wf.frame(g.Slug, w, h, "w back to the graph · "+waterfallKeys)
+			switch {
+			case wf.isOpen():
+				frame = wf.frame(g.Slug, w, h, "tab next layout · w back to the graph · "+waterfallKeys)
+			case tr.isOpen():
+				frame = tr.frame(v, g.Slug, w, h, "tab next layout · t back to the graph · arrows/jk scroll · q quit")
 			}
 			if out := scr.diff(frame); out != "" {
 				os.Stdout.WriteString(out)
