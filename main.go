@@ -84,7 +84,8 @@ func watchMain() {
 		fmt.Fprintln(os.Stderr, "       graphwatch <command> [flags]               (graphwatch help lists the commands)")
 		fmt.Fprintln(os.Stderr, "\nkeys: arrows/hjkl select a node, enter inspect, n needs-you panel (enter goes to the node),")
 		fmt.Fprintln(os.Stderr, "      a answer the selected item or node: choose, note, then a y/N confirm; q/esc quit")
-		fmt.Fprintln(os.Stderr, "      enter on a ◆ group opens it, x folds it back, X folds every opened group, c condensing on/off")
+		fmt.Fprintln(os.Stderr, "      enter on a ◆ group opens it, x folds it back, X folds every opened group, c condensing on/off,")
+		fmt.Fprintln(os.Stderr, "      w waterfall (the plan's timeline, one bar per node; w again returns)")
 		fmt.Fprintln(os.Stderr, "\nflags:")
 		flag.PrintDefaults()
 	}
@@ -239,6 +240,9 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 		ring = bellWriter(os.Stdout)
 	}
 	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring)
+	// The waterfall: w swaps the graph for the timeline. It reads only while open.
+	wf := &waterfallPane{}
+	wfPoke := startWaterfall(ctx, c, *graphID, wf, pace.subscribe())
 	v.insp = newInspector()
 	v.ask = newWatchAsker(ctx, c, *graphID, v, needs, func() { poke(); ovPoke(); needsPoke() })
 	go c.stream(ctx, *graphID, func(ev sseEvent) {
@@ -247,6 +251,7 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 		if ev.Event != ":" {
 			poke()
 			needsPoke()
+			wfPoke()
 			if ov != nil {
 				ov.stream(ev)
 				ovPoke()
@@ -299,7 +304,28 @@ loop:
 		case <-ctx.Done():
 			break loop
 		case k := <-keys:
-			if v.ask.key(k, v.selectedKey()) {
+			if wf.key(k, h-wfHeaderRows-2) {
+				if !wf.isOpen() {
+					scr.reset()
+				}
+				continue
+			}
+			if wf.isOpen() { // only q and Ctrl-C reach past the waterfall
+				if leave, b := watchExit(k, picker); leave && (k == "q" || k == "ctrl-c") {
+					back = b
+					break loop
+				}
+				continue
+			}
+			if v.ask.key(k, v.selectedKey()) { // first, so a w typed into a note stays in the note
+				continue
+			}
+			if k == "w" {
+				wf.mu.Lock()
+				wf.open = true
+				wf.mu.Unlock()
+				wfPoke()
+				scr.reset()
 				continue
 			}
 			if v.groupKey(k) {
@@ -323,7 +349,11 @@ loop:
 		case now := <-frameT.C:
 			dt := now.Sub(last).Seconds()
 			last = now
-			if out := scr.diff(v.frame(w, h, dt)); out != "" {
+			frame := v.frame(w, h, dt) // always advanced, so the graph is current when the waterfall closes
+			if wf.isOpen() {
+				frame = wf.frame(g.Slug, w, h, "w back to the graph · "+waterfallKeys)
+			}
+			if out := scr.diff(frame); out != "" {
 				os.Stdout.WriteString(out)
 			}
 			if at, ok := v.completed(); ok && !*stayP && (d == nil || d.planned.Load()) && time.Since(at) > 6*time.Second {
