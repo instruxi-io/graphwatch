@@ -130,3 +130,51 @@ func TestInspectorReviewOnDoneNodeIsNotHeld(t *testing.T) {
 		t.Errorf("review item not shown:\n%s", got)
 	}
 }
+
+func ptr(s string) *string { return &s }
+
+func TestInspectorShowsWhoTheNodeIsAssignedTo(t *testing.T) {
+	n := inspNode()
+	n.AssignmentMode = "advisory"
+	n.Assignee = nodeAssignee{AccountID: ptr("36791b6d-6fa8-45f3-b18d-45d0bf2467b9")}
+	panel := func(n apiNodeFull) string {
+		return strings.Join(inspectorLines(inspState{Node: n, Now: time.Unix(1000, 0)}, 80), "\n")
+	}
+
+	// An id the graph's members do not name reads as its first eight characters, never the whole uuid.
+	if got := panel(n); !strings.Contains(got, "assigned 36791b6d · advisory") || strings.Contains(got, "45d0bf2467b9") {
+		t.Errorf("unnamed assignee:\n%s", got)
+	}
+	// Named from the access list, the panel says the agent's name.
+	n.Assignee = n.Assignee.named(map[string]string{"36791b6d-6fa8-45f3-b18d-45d0bf2467b9": "dgx-worker"})
+	if got := panel(n); !strings.Contains(got, "assigned dgx-worker · advisory") {
+		t.Errorf("named assignee:\n%s", got)
+	}
+	// A group, alone or beside a person.
+	n.Assignee = nodeAssignee{GroupSlug: ptr("kitchen")}
+	if got := panel(n); !strings.Contains(got, "assigned kitchen · advisory") {
+		t.Errorf("group assignee:\n%s", got)
+	}
+	n.Assignee = nodeAssignee{Name: "dgx-worker", GroupSlug: ptr("kitchen")}
+	if got := panel(n); !strings.Contains(got, "assigned dgx-worker (kitchen)") {
+		t.Errorf("person and group:\n%s", got)
+	}
+	// Nobody: it says so, rather than leaving the line out.
+	n.Assignee, n.AssignmentMode = nodeAssignee{}, ""
+	if got := panel(n); !strings.Contains(got, "unassigned") {
+		t.Errorf("no assignee:\n%s", got)
+	}
+}
+
+func TestNamedAssigneeKeepsAServerSentName(t *testing.T) {
+	a := nodeAssignee{AccountID: ptr("abc"), Name: "from the server"}.named(map[string]string{"abc": "from access"})
+	if a.Name != "from the server" {
+		t.Errorf("a name the node read carried must win, got %q", a.Name)
+	}
+	if got := (nodeAssignee{AccountID: ptr("zzz")}).named(nil); got.Name != "" {
+		t.Errorf("a nil map names nobody, got %q", got.Name)
+	}
+	if accountLabel(apiAccessAccount{AccountID: "36791b6d-6fa8", Email: "x@y.z"}) != "36791b6d" {
+		t.Error("with no username a label is the short id, never the email")
+	}
+}

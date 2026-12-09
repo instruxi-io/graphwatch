@@ -157,7 +157,7 @@ func runNodesShow(ctx context.Context, env *cliEnv, graphID, want string) int {
 	if n.OpensAt != nil {
 		fmt.Fprintf(w, "opens_at:    %s\n", n.OpensAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
-	fmt.Fprintf(w, "assignee:    %s\n", nodeDash(n.Assignee.display()))
+	fmt.Fprintf(w, "assignee:    %s\n", nodeDash(n.Assignee.named(env.client.accountNames(ctx, graphID)).display()))
 	fmt.Fprintf(w, "assignment:  %s\n", clean(assignmentText(n)))
 	// private is printed only when true, the same way reclaimable is.
 	if n.Private {

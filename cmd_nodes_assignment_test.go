@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -258,5 +259,36 @@ func TestClaimSucceeds(t *testing.T) {
 	}
 	if !strings.Contains(out, "claimed beta") || !strings.Contains(out, "run run-1") {
 		t.Fatalf("stdout %q", out)
+	}
+}
+
+// nodes show and the watch inspector both name the assignee from the graph's
+// members, and fall back to the account id when the members cannot be read.
+func TestNodesShowNamesTheAssignee(t *testing.T) {
+	routes := showRoutes(map[string]any{"assignee": map[string]any{"account_id": "acc-dgx"}, "assignment_mode": "advisory"})
+	routes["/graphs/g1/access"] = map[string]any{"accounts": []map[string]any{
+		{"account_id": "acc-dgx", "username": "dgx-worker", "role": "editor"}}}
+	f := newFakeAPI(t, routes)
+	out, _, code := runCLI(t, f, "nodes", "show", "g1", "beta")
+	if code != 0 || !strings.Contains(out, "assignee:    dgx-worker\n") {
+		t.Fatalf("exit %d, want the member's name:\n%s", code, out)
+	}
+	delete(routes, "/graphs/g1/access")
+	out, _, code = runCLI(t, f, "nodes", "show", "g1", "beta")
+	if code != 0 || !strings.Contains(out, "assignee:    acc-dgx\n") {
+		t.Fatalf("exit %d, without the member list the id stays:\n%s", code, out)
+	}
+}
+
+func TestInspectorLoaderNamesTheAssignee(t *testing.T) {
+	routes := showRoutes(map[string]any{"assignee": map[string]any{"account_id": "acc-dgx"}, "assignment_mode": "advisory"})
+	routes["/graphs/g1/access"] = map[string]any{"accounts": []map[string]any{
+		{"account_id": "acc-dgx", "username": "dgx-worker", "role": "editor"}}}
+	f := newFakeAPI(t, routes)
+	t.Setenv("GRAPH_API_KEY", "test-key")
+	c := newClient(f.URL, apiKey("test-key"))
+	st := loadFromAPI(c, "g1")(context.Background(), "n1")
+	if got := strings.Join(inspectorLines(st, 80), "\n"); !strings.Contains(got, "assigned dgx-worker · advisory") {
+		t.Fatalf("the panel must name the agent:\n%s", got)
 	}
 }

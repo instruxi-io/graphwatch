@@ -339,8 +339,13 @@ input `attend` exits 0, so it can be piped.
 ## Watch view: inspector and header
 
 In the watch view the arrow keys (or `h j k l`) move a selection to the nearest
-node, `enter` opens the inspector (the node's latest run, evidence, verdicts,
-tier and route) and `esc` closes it. While it is open, moving the selection
+node, `enter` opens the inspector (who the node is assigned to, its latest run,
+evidence, verdicts, tier and route) and `esc` closes it. The assignee is shown
+by name (an agent's or person's username, read from the graph's member list),
+the group when there is one, and whether the assignment is advisory or
+reserved; a node nobody owns says `unassigned`. `graphwatch nodes show` names
+the assignee the same way. With no member list to read, the account id shows
+(eight characters in the inspector). While it is open, moving the selection
 shows the next node, and an event for that node refetches it.
 
 When the graph is bigger than the terminal, the view follows the busiest layer

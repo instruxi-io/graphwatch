@@ -76,6 +76,24 @@ func (a nodeAssignee) account() string {
 	return a.text
 }
 
+// short is the assignee for a narrow panel: the name when one is known, else
+// the first eight characters of the account id, else the group.
+func (a nodeAssignee) short() string {
+	switch {
+	case a.Name != "" && a.group() != "":
+		return a.Name + " (" + a.group() + ")"
+	case a.Name != "":
+		return a.Name
+	case a.AccountID != nil && *a.AccountID != "" && a.group() != "":
+		return idHead(*a.AccountID) + " (" + a.group() + ")"
+	case a.AccountID != nil && *a.AccountID != "":
+		return idHead(*a.AccountID)
+	case a.text != "":
+		return a.text
+	}
+	return a.group()
+}
+
 func (a nodeAssignee) group() string {
 	if a.GroupSlug != nil {
 		return *a.GroupSlug
