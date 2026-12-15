@@ -74,6 +74,16 @@ func runWhoami(ctx context.Context, env *cliEnv, args []string) int {
 		return exitUsage
 	}
 	d, err := env.client.status(ctx)
+	// A server without GET /status (Graph Watch Lite, until it adds one) still
+	// answered, so what this machine knows is shown and the rest is a line,
+	// not a failure: the account is unknown, not refused.
+	note := ""
+	if notServed(err) {
+		var ae *apiError
+		errors.As(err, &ae)
+		note = ae.msg + ", so the account behind the credential is not known"
+		d, err = map[string]any{}, nil
+	}
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.status == http.StatusUnauthorized {
@@ -87,6 +97,9 @@ func runWhoami(ctx context.Context, env *cliEnv, args []string) int {
 		d["credential_source"] = env.source
 		d["base_url"] = env.base
 		d["base_url_source"] = baseSource(env)
+		if note != "" {
+			d["status_not_served"] = note
+		}
 		if len(env.auth.notSent) > 0 {
 			var ns []map[string]string
 			for _, w := range env.auth.notSent {
@@ -115,6 +128,9 @@ func runWhoami(ctx context.Context, env *cliEnv, args []string) int {
 		[]string{"role", pick(d, "role")},
 	)
 	env.table([]string{"FIELD", "VALUE"}, rows)
+	if note != "" {
+		fmt.Fprintln(env.out, note)
+	}
 	return exitOK
 }
 

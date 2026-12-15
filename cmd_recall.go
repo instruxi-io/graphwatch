@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -89,8 +87,7 @@ func graphGet(ctx context.Context, env *cliEnv, graph, suffix string, q url.Valu
 	}
 	d, err := env.client.graphData(ctx, path)
 	if err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
+		if graphNotFound(err) {
 			fmt.Fprintf(env.errOut, "graphwatch: no graph %s\n", graph)
 			return nil, exitRuntime
 		}

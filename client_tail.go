@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -34,7 +35,14 @@ func (c *client) streamFrom(ctx context.Context, graphID, last string, fn func(s
 			})
 			resp.Body.Close()
 		} else if resp != nil {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
+			// A server without the stream says so once, in the same words as
+			// every other route it does not serve; retrying will not add it.
+			if code, detail := parseErrorEnvelope(b); routeNotServed(resp.StatusCode, code, detail) {
+				status("refused: " + notServedMessage(c.origin(), http.MethodGet, "/graphs/"+graphID+"/stream", resp.StatusCode))
+				return
+			}
 			// A 401 gets one reconnect with fresh headers (an expired OAuth
 			// token); a second 401 in a row, or a 404, is final.
 			if resp.StatusCode == http.StatusUnauthorized && !refreshed {

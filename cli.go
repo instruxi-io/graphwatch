@@ -262,6 +262,10 @@ func reportError(w io.Writer, err error) int {
 		fmt.Fprintf(w, "graphwatch: signed out or key rejected (credential source: %s): %s\n", credSource, signedOutFix(credSource))
 		return exitRuntime
 	}
+	if notServed(err) && errors.As(err, &ae) {
+		fmt.Fprintln(w, "graphwatch: "+ae.msg)
+		return exitRuntime
+	}
 	if errors.As(err, &ae) && ae.status != 0 {
 		code, msg := ae.code, ae.detail
 		if code == "" {

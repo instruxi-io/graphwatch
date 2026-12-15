@@ -164,6 +164,9 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 		code, detail := parseErrorEnvelope(b)
 		ae := &apiError{status: resp.StatusCode, code: code, detail: detail,
 			msg: fmt.Sprintf("%s %s: %d %s", method, path, resp.StatusCode, body)}
+		if routeNotServed(resp.StatusCode, code, detail) {
+			ae.msg = notServedMessage(c.origin(), method, path, resp.StatusCode)
+		}
 		c.noteAuth(resp.StatusCode, ae)
 		return ae
 	}
@@ -183,6 +186,40 @@ type apiError struct {
 }
 
 func (e *apiError) Error() string { return e.msg }
+
+// routeNotServed says whether a reply means "this server has no such route":
+// 404 with the code route_not_supported (Graph Watch Lite's answer for a route
+// it does not serve) or 405 (a path it serves under another method). Neither
+// says anything about the graph, so neither may be read as "not found".
+func routeNotServed(status int, code, detail string) bool {
+	return status == http.StatusMethodNotAllowed ||
+		(status == http.StatusNotFound && (code == "route_not_supported" || detail == "route_not_supported"))
+}
+
+// notServed is routeNotServed for an error from the client.
+func notServed(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && routeNotServed(ae.status, ae.code, ae.detail)
+}
+
+// notServedMessage is the one sentence for a route the server does not serve,
+// shared by the commands, the stream and the watch view. The query is left out:
+// it is the route that is missing, not the filter.
+func notServedMessage(server, method, path string, status int) string {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	why := "route_not_supported"
+	if status == http.StatusMethodNotAllowed {
+		why = "405 method not allowed"
+	}
+	return fmt.Sprintf("%s does not serve %s %s (%s)", server, method, path, why)
+}
+
+// origin is the server the client talks to, without the API prefix.
+func (c *client) origin() string {
+	return strings.TrimSuffix(c.base, "/api/v1/graph")
+}
 
 // retry repeats a call that is SAFE to repeat — an upsert, a status set, a
 // completion reporting the same outcome — on a network failure or a 5xx.
