@@ -269,23 +269,41 @@ func (c *client) graph(ctx context.Context, id string) (apiGraph, error) {
 	return r.Data, err
 }
 
-// page walks a list endpoint 200 rows at a time. It stops on a short page, or
-// when the server's meta.total says everything has been read; a server that
-// omits meta.total is paged until a short page.
+// page walks a list endpoint 200 rows at a time. When the server answers
+// with a next_cursor (the hosted review queue pages by cursor only) the next
+// request sends that cursor and the list ends when it is null; a server that
+// sends none is paged by offset until a short page, or until meta.total says
+// everything has been read. A pageGuard stops a server that ignores both.
 func page[T any](ctx context.Context, c *client, path string) ([]T, error) {
 	var all []T
-	for off := 0; ; off += 200 {
+	g := pageGuard{path: path}
+	q := "?limit=200"
+	for off := 0; ; {
 		var r struct {
-			Data []T
-			Meta struct{ Total *int }
+			Data       []T
+			Meta       struct{ Total *int }
+			NextCursor json.RawMessage `json:"next_cursor"`
 		}
-		if err := c.do(ctx, http.MethodGet, path+"?limit=200&offset="+strconv.Itoa(off), nil, &r); err != nil {
+		if err := c.do(ctx, http.MethodGet, path+q, nil, &r); err != nil {
+			return nil, err
+		}
+		cur, cursored := nextCursor(r.NextCursor)
+		if err := g.check(firstKey(r.Data), cur); err != nil {
 			return nil, err
 		}
 		all = append(all, r.Data...)
+		if cursored {
+			if cur == "" || len(r.Data) == 0 {
+				return all, nil
+			}
+			q = "?limit=200&cursor=" + url.QueryEscape(cur)
+			continue
+		}
 		if len(r.Data) < 200 || (r.Meta.Total != nil && len(all) >= *r.Meta.Total) {
 			return all, nil
 		}
+		off += 200
+		q = "?limit=200&offset=" + strconv.Itoa(off)
 	}
 }
 

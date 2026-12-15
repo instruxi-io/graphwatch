@@ -53,6 +53,7 @@ type graphStats struct {
 
 func (c *client) stats(ctx context.Context, graphID string) (*graphStats, error) {
 	out := &graphStats{byID: map[string]apiNodeStat{}}
+	g := pageGuard{path: "/graphs/" + graphID + "/stats"}
 	for off := 0; ; off += 200 {
 		var r struct {
 			Data struct {
@@ -63,6 +64,13 @@ func (c *client) stats(ctx context.Context, graphID string) (*graphStats, error)
 		}
 		path := "/graphs/" + url.PathEscape(graphID) + "/stats?limit=200&offset=" + strconv.Itoa(off)
 		if err := c.do(ctx, http.MethodGet, path, nil, &r); err != nil {
+			return nil, err
+		}
+		first := ""
+		if len(r.Data.Nodes) > 0 {
+			first = r.Data.Nodes[0].NodeID
+		}
+		if err := g.check(first, ""); err != nil {
 			return nil, err
 		}
 		for _, n := range r.Data.Nodes {
