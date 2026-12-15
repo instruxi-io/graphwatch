@@ -168,17 +168,21 @@ func runQuery(ctx context.Context, env *cliEnv, args []string) int {
 	var items []json.RawMessage
 	var groups []queryGroup
 	var rawPages []json.RawMessage
+	g := pageGuard{path: "/" + kind + "/query"}
 	for {
 		params.Set("limit", fmt.Sprint(size))
 		pg, raw, err := env.client.query(ctx, kind, params)
 		if err != nil {
 			return reportError(env.errOut, err)
 		}
+		if err := g.check(firstKey(pg.Items), pg.Next); err != nil {
+			return reportError(env.errOut, err)
+		}
 		rawPages = append(rawPages, raw)
 		items = append(items, pg.Items...)
 		groups = append(groups, pg.Groups...)
 		// Grouped results page with offset only, so there is no cursor to follow.
-		if !all || grouped || pg.Next == "" || len(items) >= max {
+		if !all || grouped || pg.Next == "" || len(pg.Items) == 0 || len(items) >= max {
 			break
 		}
 		params.Set("after", pg.Next)

@@ -361,14 +361,14 @@ func discover(ctx context.Context, hc *http.Client, base string) (*oauthMeta, er
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("no OAuth sign-in at %s (HTTP %d)", base, resp.StatusCode)
+		return nil, &noOAuthError{base: base, why: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
 	var m oauthMeta
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
-		return nil, fmt.Errorf("OAuth metadata at %s is not JSON: %w", base, err)
+		return nil, &noOAuthError{base: base, why: "its metadata is not JSON"}
 	}
 	if m.AuthorizationEndpoint == "" || m.TokenEndpoint == "" {
-		return nil, fmt.Errorf("OAuth metadata at %s has no authorization or token endpoint", base)
+		return nil, &noOAuthError{base: base, why: "its metadata has no authorization or token endpoint"}
 	}
 	for _, e := range []string{m.AuthorizationEndpoint, m.TokenEndpoint, m.RegistrationEndpoint, m.RevocationEndpoint} {
 		if e == "" {
@@ -379,6 +379,16 @@ func discover(ctx context.Context, hc *http.Client, base string) (*oauthMeta, er
 		}
 	}
 	return &m, nil
+}
+
+// noOAuthError: the server has no OAuth sign-in to discover. A server that
+// takes a key (Graph Watch Lite takes the token in its data directory, or a
+// device key) answers the discovery read with a 401 or a 404, which is not a
+// failed sign-in but the wrong way in.
+type noOAuthError struct{ base, why string }
+
+func (e *noOAuthError) Error() string {
+	return fmt.Sprintf("%s has no OAuth sign-in (%s at /.well-known/oauth-authorization-server)", e.base, e.why)
 }
 
 // sameOriginOrLoopback refuses to send a token anywhere but the API's own
@@ -850,6 +860,11 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 		base: b, scopes: scopes, newApp: *newApp, noBrowser: *noBrowser, timeout: *timeout,
 		in: in, out: stderr, openURL: openBrowser,
 	})
+	var noOAuth *noOAuthError
+	if errors.As(err, &noOAuth) {
+		fmt.Fprintf(stderr, "graphwatch: %v.\nSign in with a key instead: set ENFORCER_API_KEY to the server's key (and ENFORCER_BASE_URL=%s); graphwatch login is for a server with an OAuth sign-in.\n", err, b)
+		return exitRuntime
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "graphwatch: sign-in failed:", err)
 		return exitRuntime

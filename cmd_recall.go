@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -89,8 +88,7 @@ func graphGet(ctx context.Context, env *cliEnv, graph, suffix string, q url.Valu
 	}
 	d, err := env.client.graphData(ctx, path)
 	if err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
+		if graphNotFound(err) {
 			fmt.Fprintf(env.errOut, "graphwatch: no graph %s\n", graph)
 			return nil, exitRuntime
 		}
@@ -149,6 +147,7 @@ func runRecall(ctx context.Context, env *cliEnv, args []string) int {
 	var hits []recallHit
 	if scan {
 		q.Set("limit", strconv.Itoa(maxRecallLimit))
+		g := pageGuard{path: "/recall"}
 		for off := 0; off < maxRecallScan; off += maxRecallLimit {
 			q.Set("offset", strconv.Itoa(off))
 			d, code := graphGet(ctx, env, pos[0], "/recall", q)
@@ -157,6 +156,17 @@ func runRecall(ctx context.Context, env *cliEnv, args []string) int {
 			}
 			page, err := decodeHits(d)
 			if err != nil {
+				return reportError(env.errOut, err)
+			}
+			// The hosted service's recall does not page: it answers every
+			// offset with its best maxRecallLimit hits. Those are all there is
+			// to search, not an error.
+			if err := g.check(firstKey(page), ""); err != nil {
+				var pe *pagingError
+				if errors.As(err, &pe) && pe.repeat {
+					fmt.Fprintf(env.errOut, "graphwatch: the server returns at most %d hits and searched those only; narrow the search with --q, --node or --kind\n", maxRecallLimit)
+					break
+				}
 				return reportError(env.errOut, err)
 			}
 			hits = append(hits, page...)

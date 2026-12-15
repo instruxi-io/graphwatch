@@ -136,8 +136,8 @@ func watchMain() {
 		os.Exit(runPicker(*keyFile, *base, *fps, *motion == "continuous", nil))
 	}
 
-	cred, source, baseURL, err := resolveFromProcess(*keyFile, *base)
-	credSource = source
+	cred, info, err := resolveFromProcess(*keyFile, *base, os.Stderr)
+	baseURL := info.base
 	if err != nil {
 		fmt.Fprintln(os.Stderr, strings.TrimPrefix(err.Error(), "graphwatch: "))
 		os.Exit(2)

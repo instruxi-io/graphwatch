@@ -81,7 +81,10 @@ func TestQueryFollowsNextCursor(t *testing.T) {
 		t.Errorf("no --all made %d requests", len(*reqs2))
 	}
 	// --limit bounds --all.
-	f3, reqs3 := queryServer(t, func(q url.Values) string { return `{"items":[{"key":"a"},{"key":"b"}],"next":"X"}` })
+	f3, reqs3 := queryServer(t, func(q url.Values) string {
+		a := q.Get("after")
+		return `{"items":[{"key":"a` + a + `"},{"key":"b` + a + `"}],"next":"X` + a + `"}`
+	})
 	out3, _, _ := runCLI(t, f3, "query", "nodes", "--all", "--limit", "3")
 	if len(*reqs3) != 2 || len(strings.Split(strings.TrimSpace(out3), "\n")) != 4 {
 		t.Errorf("limit: %v\n%s", *reqs3, out3)

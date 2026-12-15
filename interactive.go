@@ -338,7 +338,8 @@ const (
 // runPicker is the interactive loop. It returns the exit code. keys is the
 // reader a watch view opened with --graph was using, or nil to start one.
 func runPicker(keyFile, base string, fps int, continuous bool, keys <-chan string) int {
-	cred, _, baseURL, err := resolveFromProcess(keyFile, base)
+	cred, info, err := resolveFromProcess(keyFile, base, os.Stderr)
+	baseURL := info.base
 	if err != nil {
 		fmt.Fprintln(os.Stderr, strings.TrimPrefix(err.Error(), "graphwatch: "))
 		return exitUsage
