@@ -53,8 +53,11 @@ gh attestation verify graphwatch-darwin-arm64 --repo instruxi-io/graphwatch
 ## Enterprise use
 
 - **Network.** graphwatch talks only to the API origin (`--base`, then
-  `GRAPH_BASE_URL`, then the `enforcer` plugin's saved `base_url`, then
-  `https://api.instruxi.dev`). It has no telemetry and no update check.
+  `GRAPH_BASE_URL`, then `ENFORCER_BASE_URL`, then the `enforcer` plugin's
+  saved `base_url`, then `https://api.instruxi.dev`), and sends each
+  credential only to the server it belongs to (see
+  [Server and credentials](#server-and-credentials)). It has no telemetry and
+  no update check.
 - **Proxies and CAs.** It uses Go's standard HTTP client, so `HTTPS_PROXY`,
   `HTTP_PROXY` and `NO_PROXY` apply, and TLS trusts the system certificate
   store (on Linux, `SSL_CERT_FILE` or `SSL_CERT_DIR` add a corporate CA).
@@ -146,7 +149,7 @@ cells are written each frame.
 | `--read-only` | false | write nothing: the watch view drops its answer key (`a`) and has no writer; `n` still lists what needs you |
 | `--no-bell` | false | do not ring the terminal bell (`\a`) when a new item needs you |
 | `--no-overlays` | false | plain header: drop the epoch, work_state counts, review holds, recruiting demand and stream cursor |
-| `--base` | `$GRAPH_BASE_URL` or `https://api.instruxi.dev` | API origin |
+| `--base` | `$GRAPH_BASE_URL`, `$ENFORCER_BASE_URL`, the saved `base_url`, or `https://api.instruxi.dev` | API origin (see [Server and credentials](#server-and-credentials)) |
 | `--api-key-file` | | read the API key from this file |
 | `--timeout` | 10s | per-request timeout; a request still waiting after 3 s prints `connecting to <host>...` to stderr |
 | `--no-color` | false | accepted, but the watch view needs colour: it prints a one-line message and exits 2 (so does `NO_COLOR`) |
@@ -454,13 +457,52 @@ first source that is set wins:
 1. `--api-key-file <path>`: the key is read from that file
 2. `GRAPH_AUTH_HELPER`: a command that prints a JSON object of request headers; run again on a 401
 3. `GRAPH_API_KEY`
-4. `ENFORCER_API_KEY`
+4. `ENFORCER_API_KEY`, when it belongs to the server in use
 5. `graphwatch login`, for the API origin in use
-6. the `enforcer` Claude Code plugin's sign-in, through its header helper
-7. `enforcer.api_key` in `~/.enforcer/credentials.json`
+6. the `enforcer` Claude Code plugin's sign-in, through its header helper, when it was saved for the server in use
+7. `enforcer.api_key` in `~/.enforcer/credentials.json`, likewise
 
-The API origin is `--base`, then `GRAPH_BASE_URL`, then the plugin's saved
-`base_url`, then `https://api.instruxi.dev`.
+### Server and credentials
+
+graphwatch talks to one server, the first of:
+
+1. `--base <url>`
+2. `GRAPH_BASE_URL`
+3. `ENFORCER_BASE_URL`, the variable the `enforcer` plugin and its dispatcher use
+4. the `base_url` the plugin's sign-in saved in `~/.enforcer/credentials.json`
+   (any `https` origin, or `http` on the loopback)
+5. `https://api.instruxi.dev`
+
+`GRAPH_BASE_URL` comes first because it is the narrower setting: it names the
+graph API's server only, where `ENFORCER_BASE_URL` names the server of every
+Enforcer tool in the shell. The plugin orders them the same way, and its
+dispatcher sets both to one server when it prints a graphwatch command.
+
+A credential is sent only to the server it belongs to, by the same rules the
+plugin follows, so a shell set up for a local Graph Watch Lite app never sends
+the app's key to the hosted service, and the hosted sign-in on the same
+machine never reaches the app:
+
+- `ENFORCER_API_KEY` belongs to `ENFORCER_BASE_URL`'s server when that is set,
+  else to the server in use.
+- The plugin's saved sign-in (its header helper, and `enforcer.api_key`)
+  belongs to the server it was saved for: its `base_url`, else its token
+  endpoint's origin, else `https://api.instruxi.dev`. A `GRAPH_AUTH_HELPER`
+  that runs the plugin's `enforcer-headers.mjs` is that sign-in, and is
+  bound the same way.
+- `graphwatch login` keeps one session per server.
+- `GRAPH_API_KEY`, any other `GRAPH_AUTH_HELPER` and `--api-key-file` name no
+  server and are sent to the one in use, except that when `ENFORCER_BASE_URL`
+  names another server than the saved sign-in's and `ENFORCER_API_KEY` is set,
+  that key wins over `GRAPH_API_KEY` and `GRAPH_AUTH_HELPER` (which are then
+  most likely the usual server's).
+- A header helper runs with `ENFORCER_BASE_URL` set to the server in use, and
+  without an `ENFORCER_API_KEY` that belongs to another server.
+
+When every credential found belongs to another server, graphwatch calls the
+server unauthenticated and says so on stderr, naming what it kept back and
+for which server. `graphwatch whoami` shows the server, which setting chose
+it, the credential, and each credential not sent (`not_sent` in `--json`).
 
 graphwatch never refreshes the plugin's OAuth session itself: the plugin's
 helper rotates a single-use refresh token and writes it back, so refreshing
@@ -473,11 +515,12 @@ a key, token or Authorization header.
 ```text
 $ graphwatch whoami
 FIELD       VALUE
-base url    http://127.0.0.1:8765/api/v1/graph
-credential  GRAPH_API_KEY
-account     dev@example.com
-tenant      Example Workspace
-role        admin
+base url     http://127.0.0.1:8765
+server from  GRAPH_BASE_URL
+credential   GRAPH_API_KEY
+account      dev@example.com
+tenant       Example Workspace
+role         admin
 ```
 
 The live `--demo` creates its graph through `POST /graphs/import`, so a sign-in

@@ -17,9 +17,14 @@ downloading it or with `go install github.com/instruxi-io/graphwatch@latest`.
 
 ## What graphwatch does on your machine
 
-- It sends requests only to the API origin (`--base`, `GRAPH_BASE_URL`, the
-  `enforcer` plugin's saved `base_url`, else `https://api.instruxi.dev`). It has
-  no telemetry and no update check.
+- It sends requests only to the API origin (`--base`, `GRAPH_BASE_URL`,
+  `ENFORCER_BASE_URL`, the `enforcer` plugin's saved `base_url`, else
+  `https://api.instruxi.dev`). It has no telemetry and no update check.
+- It sends a credential only to the server it belongs to: `ENFORCER_API_KEY`
+  to `ENFORCER_BASE_URL`'s server (else the one in use), the plugin's saved
+  sign-in to the server it was saved for. With no credential for the server in
+  use it calls it unauthenticated and says so; see the README's "Server and
+  credentials".
 - It never prints a key, token or `Authorization` header, and never writes a
   credential file. `GRAPH_AUTH_HELPER` runs the command you give it, through
   `sh -c`, to obtain request headers.

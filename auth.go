@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +40,7 @@ func (k apiKey) headers(context.Context, bool) (map[string]string, error) {
 // `~` or quoted path in GRAPH_AUTH_HELPER works as typed.
 type helper struct {
 	cmd string
+	env []string // nil: this process's environment
 
 	mu     sync.Mutex
 	cached map[string]string
@@ -49,7 +52,7 @@ func (h *helper) headers(ctx context.Context, fresh bool) (map[string]string, er
 	if h.cached != nil && !fresh {
 		return h.cached, nil
 	}
-	got, err := runHelper(ctx, h.cmd)
+	got, err := runHelper(ctx, h.cmd, h.env)
 	if err != nil {
 		// Drop the cache: it holds the headers the server just refused (fresh
 		// is only asked for after a 401). Keeping them meant a helper that
@@ -67,10 +70,11 @@ func (h *helper) headers(ctx context.Context, fresh bool) (map[string]string, er
 // prints {} when there is no session (or its refresh failed).
 var errSignedOut = errors.New("the auth helper returned no headers — signed out? run graphwatch login (or /enforcer:login in Claude Code)")
 
-func runHelper(ctx context.Context, cmd string) (map[string]string, error) {
+func runHelper(ctx context.Context, cmd string, env []string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "sh", "-c", cmd)
+	c.Env = env
 	var out, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &out, &stderr
 	if err := c.Run(); err != nil {
@@ -112,10 +116,41 @@ var credentialSources = []string{
 	"--api-key-file <path>",
 	"GRAPH_AUTH_HELPER (a command printing auth headers as JSON)",
 	"GRAPH_API_KEY",
-	"ENFORCER_API_KEY",
+	"ENFORCER_API_KEY (for ENFORCER_BASE_URL's server when that is set)",
 	"graphwatch login (its own browser sign-in, kept in ~/.config/graphwatch; $GRAPHWATCH_CONFIG_DIR overrides)",
-	"the enforcer plugin's sign-in (~/.claude/plugins/cache/*/enforcer/*/bin/enforcer-headers.mjs)",
-	"enforcer.api_key in ~/.enforcer/credentials.json ($ENFORCER_HOME overrides the directory)",
+	"the enforcer plugin's sign-in (~/.claude/plugins/cache/*/enforcer/*/bin/enforcer-headers.mjs), for the server it was saved for",
+	"enforcer.api_key in ~/.enforcer/credentials.json ($ENFORCER_HOME overrides the directory), for the server it was saved for",
+}
+
+// sourceUnauthenticated is the credential source when every credential on
+// the machine belongs to another server than the one in use.
+const sourceUnauthenticated = "none (unauthenticated)"
+
+// authInfo is what resolution decided, in words, for whoami and the error
+// messages. It never carries key or token text.
+type authInfo struct {
+	base       string // the server every request goes to
+	baseSource string // which input named it
+	source     string // the credential's source label
+	// notSent lists the credentials that were found but withheld because they
+	// belong to another server.
+	notSent []withheld
+	// hint is the fix when the server is called unauthenticated.
+	hint string
+}
+
+// withheld is a credential found on this machine and kept from the server in
+// use because it belongs to another one.
+type withheld struct{ what, server string }
+
+func (w withheld) String() string { return w.what + " (for " + w.server + ")" }
+
+// unauthenticated sends no credential: every one this machine has belongs to
+// another server, and a credential is never sent to a server it is not for.
+type unauthenticated struct{}
+
+func (unauthenticated) headers(context.Context, bool) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 // resolveCredential picks the one credential graphwatch uses, first match
@@ -125,33 +160,103 @@ var credentialSources = []string{
 // and writes it back, so graphwatch refreshing it itself, or writing
 // credentials.json, would sign the plugin out.
 func resolveCredential(env envLookup, home string, flags authFlags) (cred credential, source string, base string, err error) {
+	cred, info, err := resolveAuth(env, home, flags)
+	return cred, info.source, info.base, err
+}
+
+// resolveAuth is resolveCredential with the reasons kept.
+//
+// One process talks to one server, and a credential is sent only to the
+// server it belongs to, the same rules the enforcer plugin follows
+// (src/credentials.mjs, environmentKey and boundCredentials):
+//
+//   - ENFORCER_API_KEY belongs to ENFORCER_BASE_URL's server when that is
+//     set, else to the server in use. So a shell set up for a local app
+//     (both variables naming it) never sends the app's key to the hosted
+//     service, even when --base or GRAPH_BASE_URL points elsewhere.
+//   - the plugin's saved sign-in (its helper and enforcer.api_key) belongs to
+//     the server it was saved for: its base_url, else its token endpoint's
+//     origin, else the hosted service. It is never sent to a local app.
+//   - graphwatch login keeps one session per server already.
+//   - GRAPH_API_KEY and GRAPH_AUTH_HELPER name no server: they are used as
+//     given, except when the environment points at another server than this
+//     machine's own and brings that server's ENFORCER_API_KEY. GRAPH_API_KEY
+//     is then most likely the usual server's key, and ENFORCER_API_KEY wins
+//     (the plugin's graphEnvKey). A GRAPH_AUTH_HELPER that runs the plugin's
+//     own header helper is the saved sign-in and is bound like it.
+//   - --api-key-file is named on the command line, beside --base, and is
+//     sent to the server in use.
+//
+// A server none of the credentials found belongs to is called
+// unauthenticated, with a hint saying which were withheld and why.
+func resolveAuth(env envLookup, home string, flags authFlags) (credential, authInfo, error) {
 	get := func(k string) string {
 		v, _ := env(k)
 		return strings.TrimSpace(v)
 	}
 	file := readEnforcerCredentials(get, home)
+	var info authInfo
+	info.base, info.baseSource = resolveBaseURLFrom(get, flags, file)
+	base := info.base
 
-	base = resolveBaseURL(get, flags, file)
+	// ENFORCER_API_KEY's server: the one the environment names, else the one in use.
+	envServer := strings.TrimRight(get("ENFORCER_BASE_URL"), "/")
+	if envServer == "" {
+		envServer = base
+	}
+	enfKey := get("ENFORCER_API_KEY")
+	enfKeyHere := enfKey != "" && sameOrigin(envServer, base)
+	if enfKey != "" && !enfKeyHere {
+		info.notSent = append(info.notSent, withheld{"ENFORCER_API_KEY", envServer})
+	}
+
+	// The saved sign-in's server, and whether it is this one.
+	home0 := file.home()
+	savedHere := file.boundTo(base)
+	pluginHelper, pluginVersion := findPluginHelper(home)
+	if file.hasSaved() && !savedHere {
+		info.notSent = append(info.notSent, withheld{"saved sign-in", home0})
+	}
+	// A helper the plugin wrote is run for the server in use, without a key
+	// that belongs to another one, so a version that binds credentials itself
+	// answers for the right server, and one that does not cannot pass the key on.
+	helperEnv := childEnv(base, !enfKeyHere)
+
+	// The environment points away from this machine's own server and brings
+	// that server's key: GRAPH_API_KEY and GRAPH_AUTH_HELPER are the usual
+	// server's, and the key in the environment wins over them.
+	redirected := get("ENFORCER_BASE_URL") != "" && !sameOrigin(get("ENFORCER_BASE_URL"), file.configured())
+
+	done := func(c credential, source string) (credential, authInfo, error) {
+		info.source = source
+		return c, info, nil
+	}
 
 	if flags.apiKeyFile != "" {
 		b, err := os.ReadFile(flags.apiKeyFile)
 		if err != nil {
-			return nil, "", base, fmt.Errorf("--api-key-file: %w", err)
+			return nil, info, fmt.Errorf("--api-key-file: %w", err)
 		}
 		key := strings.TrimSpace(string(b))
 		if key == "" {
-			return nil, "", base, fmt.Errorf("--api-key-file %s is empty", flags.apiKeyFile)
+			return nil, info, fmt.Errorf("--api-key-file %s is empty", flags.apiKeyFile)
 		}
-		return apiKey(key), "--api-key-file", base, nil
+		return done(apiKey(key), "--api-key-file")
+	}
+	if redirected && enfKeyHere {
+		return done(apiKey(enfKey), "ENFORCER_API_KEY")
 	}
 	if cmd := get("GRAPH_AUTH_HELPER"); cmd != "" {
-		return &helper{cmd: cmd}, "GRAPH_AUTH_HELPER", base, nil
+		if !runsPluginHelper(cmd) || savedHere {
+			return done(&helper{cmd: cmd, env: helperEnv}, "GRAPH_AUTH_HELPER")
+		}
+		info.notSent = append(info.notSent, withheld{"GRAPH_AUTH_HELPER", home0})
 	}
 	if key := get("GRAPH_API_KEY"); key != "" {
-		return apiKey(key), "GRAPH_API_KEY", base, nil
+		return done(apiKey(key), "GRAPH_API_KEY")
 	}
-	if key := get("ENFORCER_API_KEY"); key != "" {
-		return apiKey(key), "ENFORCER_API_KEY", base, nil
+	if enfKeyHere {
+		return done(apiKey(enfKey), "ENFORCER_API_KEY")
 	}
 	if dir := loginDir(get, home); dir != "" {
 		if store, err := readLoginStore(dir); err == nil {
@@ -160,16 +265,28 @@ func resolveCredential(env envLookup, home string, flags authFlags) (cred creden
 				if s.Account != "" {
 					label += " (" + s.Account + ")"
 				}
-				return &loginCredential{dir: dir, base: base, hc: newOAuthHTTP()}, label, base, nil
+				return done(&loginCredential{dir: dir, base: base, hc: newOAuthHTTP()}, label)
+			}
+			for _, other := range sortedKeys(store.Sessions) {
+				if s := store.Sessions[other]; s != nil && (s.AccessToken != "" || s.RefreshToken != "") {
+					info.notSent = append(info.notSent, withheld{"graphwatch login", other})
+				}
 			}
 		}
 	}
-	if path, version := findPluginHelper(home); path != "" {
-		return &helper{cmd: "node " + shellQuote(path)},
-			"plugin sign-in (enforcer " + version + " helper)", base, nil
+	if savedHere {
+		if pluginHelper != "" {
+			return done(&helper{cmd: "node " + shellQuote(pluginHelper), env: helperEnv},
+				"plugin sign-in (enforcer "+pluginVersion+" helper)")
+		}
+		if file.Enforcer.APIKey != "" {
+			return done(apiKey(file.Enforcer.APIKey), "~/.enforcer/credentials.json (enforcer.api_key)")
+		}
 	}
-	if file.Enforcer.APIKey != "" {
-		return apiKey(file.Enforcer.APIKey), "~/.enforcer/credentials.json (enforcer.api_key)", base, nil
+	if len(info.notSent) > 0 {
+		info.source = sourceUnauthenticated
+		info.hint = unauthenticatedHint(base, info.notSent)
+		return unauthenticated{}, info, nil
 	}
 	var b strings.Builder
 	b.WriteString("graphwatch: no credential found. Looked, in order, at:\n")
@@ -177,46 +294,225 @@ func resolveCredential(env envLookup, home string, flags authFlags) (cred creden
 		fmt.Fprintf(&b, "  %d. %s\n", i+1, s)
 	}
 	b.WriteString("Run graphwatch login, sign in with /enforcer:login in Claude Code, or set GRAPH_API_KEY.")
-	return nil, "", base, errors.New(b.String())
+	return nil, info, errors.New(b.String())
 }
 
-// resolveBaseURL: --base, GRAPH_BASE_URL, the plugin's saved base_url, then
-// the public API.
+// unauthenticatedHint says why no credential is sent and how to give one.
+func unauthenticatedHint(base string, notSent []withheld) string {
+	var each []string
+	for _, w := range notSent {
+		each = append(each, w.String())
+	}
+	return "no credential for " + base + "; not sent, because each belongs to another server: " +
+		strings.Join(each, "; ") +
+		". Sign in to this server (graphwatch login --base " + base + "), or set ENFORCER_BASE_URL=" + base +
+		" with ENFORCER_API_KEY=<its key>"
+}
+
+// childEnv is the environment a header helper runs in: ENFORCER_BASE_URL set
+// to the server in use, and ENFORCER_API_KEY left out when it belongs to
+// another server.
+func childEnv(base string, dropKey bool) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "ENFORCER_BASE_URL=") || (dropKey && strings.HasPrefix(kv, "ENFORCER_API_KEY=")) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "ENFORCER_BASE_URL="+base)
+}
+
+// runsPluginHelper: a GRAPH_AUTH_HELPER pointed at the plugin's header helper
+// prints the plugin's saved sign-in, so it is that sign-in's to bind.
+func runsPluginHelper(cmd string) bool { return strings.Contains(cmd, "enforcer-headers") }
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// resolveBaseURL: --base, GRAPH_BASE_URL, ENFORCER_BASE_URL, the plugin's
+// saved base_url, then the public API.
 func resolveBaseURL(get func(string) string, flags authFlags, file enforcerCredentials) string {
-	for _, b := range []string{flags.base, get("GRAPH_BASE_URL"), file.Enforcer.BaseURL} {
-		if b = strings.TrimRight(strings.TrimSpace(b), "/"); b != "" {
-			return b
+	b, _ := resolveBaseURLFrom(get, flags, file)
+	return b
+}
+
+// resolveBaseURLFrom is resolveBaseURL with the input that named the server.
+//
+// GRAPH_BASE_URL comes before ENFORCER_BASE_URL because it is the narrower
+// setting: it names graphwatch's (the graph API's) server only, where
+// ENFORCER_BASE_URL names the server of every Enforcer tool in the shell. The
+// plugin orders them the same way (its GRAPH_BASE_URL overrides the graph URL
+// it derives from ENFORCER_BASE_URL), and its dispatcher sets both to one
+// server when it prints a graphwatch command, so either order reaches it.
+func resolveBaseURLFrom(get func(string) string, flags authFlags, file enforcerCredentials) (string, string) {
+	saved := file.Enforcer.BaseURL
+	if saved != "" && !safeBase(saved, get) {
+		saved = "" // a planted file must not name the server
+	}
+	for _, c := range []struct{ url, source string }{
+		{flags.base, "--base"},
+		{get("GRAPH_BASE_URL"), "GRAPH_BASE_URL"},
+		{get("ENFORCER_BASE_URL"), "ENFORCER_BASE_URL"},
+		{saved, "the enforcer plugin's saved base_url"},
+	} {
+		if b := strings.TrimRight(strings.TrimSpace(c.url), "/"); b != "" {
+			return b, c.source
 		}
 	}
-	return defaultBaseURL
+	return defaultBaseURL, "default"
+}
+
+// originOf is the scheme, host and port of a URL, what "the same server"
+// means everywhere; "" when it is not an absolute URL. Default ports are
+// dropped, as a browser's URL.origin does.
+func originOf(u string) string {
+	p, err := url.Parse(strings.TrimSpace(u))
+	if err != nil || p.Scheme == "" || p.Host == "" {
+		return ""
+	}
+	scheme, host := strings.ToLower(p.Scheme), strings.ToLower(p.Host)
+	if (scheme == "https" && strings.HasSuffix(host, ":443")) || (scheme == "http" && strings.HasSuffix(host, ":80")) {
+		host = host[:strings.LastIndex(host, ":")]
+	}
+	return scheme + "://" + host
+}
+
+func sameOrigin(a, b string) bool { o := originOf(a); return o != "" && o == originOf(b) }
+
+// safeBase: a saved server may be any https origin, plain http on the
+// loopback, or the origin the environment names (ENFORCER_BASE_URL). The
+// plugin's isSafeBase.
+func safeBase(u string, get func(string) string) bool {
+	p, err := url.Parse(strings.TrimSpace(u))
+	if err != nil || p.Host == "" {
+		return false
+	}
+	if p.Scheme == "https" {
+		return true
+	}
+	if e := get("ENFORCER_BASE_URL"); e != "" && sameOrigin(u, e) {
+		return true
+	}
+	switch p.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+		return p.Scheme == "http"
+	}
+	return false
 }
 
 // enforcerCredentials is the part of the plugin's credentials.json graphwatch
-// reads. The oauth block is left alone on purpose: only the helper touches it.
+// reads. The oauth tokens are left alone on purpose: only the helper touches
+// them; graphwatch reads which server they belong to.
 type enforcerCredentials struct {
 	Enforcer struct {
 		APIKey  string `json:"api_key"`
 		BaseURL string `json:"base_url"`
+		OAuth   struct {
+			AccessToken   string `json:"access_token"`
+			TokenEndpoint string `json:"token_endpoint"`
+		} `json:"oauth"`
 	} `json:"enforcer"`
+
+	get         func(string) string
+	legacySaved bool // only the governor's older file holds a sign-in
+}
+
+// hasSaved: the file holds a key or a sign-in.
+func (c enforcerCredentials) hasSaved() bool {
+	return c.Enforcer.APIKey != "" || c.Enforcer.OAuth.AccessToken != "" || c.legacySaved
+}
+
+// savedServer is the server the saved credential was saved for: its base_url
+// (when it is one that may be used), else its token endpoint's origin; ""
+// when it names none.
+func (c enforcerCredentials) savedServer() string {
+	if c.Enforcer.BaseURL != "" {
+		if c.get != nil && safeBase(c.Enforcer.BaseURL, c.get) {
+			return strings.TrimRight(c.Enforcer.BaseURL, "/")
+		}
+		return ""
+	}
+	return originOf(c.Enforcer.OAuth.TokenEndpoint)
+}
+
+// home is the server the saved credential belongs to, for messages.
+func (c enforcerCredentials) home() string {
+	if s := c.savedServer(); s != "" {
+		return s
+	}
+	if c.Enforcer.BaseURL != "" {
+		return c.Enforcer.BaseURL + " (a server that may not be used)"
+	}
+	return defaultBaseURL
+}
+
+// configured is the server this machine is set up for, whatever the
+// environment says: the saved sign-in's, else the hosted service.
+func (c enforcerCredentials) configured() string {
+	if s := c.savedServer(); s != "" {
+		return s
+	}
+	return defaultBaseURL
+}
+
+// boundTo: the saved credential may be sent to base. With nothing saved there
+// is nothing to keep apart; a base_url that may not be used binds it to no
+// server at all.
+func (c enforcerCredentials) boundTo(base string) bool {
+	if !c.hasSaved() {
+		return true
+	}
+	if c.Enforcer.BaseURL != "" && c.savedServer() == "" {
+		return false
+	}
+	own := c.savedServer()
+	if own == "" {
+		own = defaultBaseURL
+	}
+	return sameOrigin(base, own)
 }
 
 // readEnforcerCredentials reads, never writes, $ENFORCER_HOME/credentials.json
 // (default ~/.enforcer). A missing or unreadable file is no credential, not an
 // error: it is the last of several places to look.
+//
+// When that file holds no sign-in, the plugin's helper still reads the
+// governor's older file ($GOVERNOR_HOME, default ~/.enforcer-governor); its
+// server is read from there so the helper is bound to it too. Its key is not
+// used: graphwatch never read that file for one.
 func readEnforcerCredentials(get func(string) string, home string) enforcerCredentials {
-	var c enforcerCredentials
+	c := enforcerCredentials{get: get}
 	dir := get("ENFORCER_HOME")
-	if dir == "" {
-		if home == "" {
-			return c
-		}
+	if dir == "" && home != "" {
 		dir = filepath.Join(home, ".enforcer")
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "credentials.json"))
-	if err != nil {
+	if dir != "" {
+		if b, err := os.ReadFile(filepath.Join(dir, "credentials.json")); err == nil {
+			_ = json.Unmarshal(b, &c)
+		}
+	}
+	if c.hasSaved() {
 		return c
 	}
-	_ = json.Unmarshal(b, &c)
+	legacy := get("GOVERNOR_HOME")
+	if legacy == "" && home != "" {
+		legacy = filepath.Join(home, ".enforcer-governor")
+	}
+	if legacy == "" {
+		return c
+	}
+	var l enforcerCredentials
+	if b, err := os.ReadFile(filepath.Join(legacy, "credentials.json")); err == nil && json.Unmarshal(b, &l) == nil && l.hasSaved() {
+		c.Enforcer.BaseURL, c.Enforcer.OAuth = l.Enforcer.BaseURL, l.Enforcer.OAuth
+		c.legacySaved = true
+	}
 	return c
 }
 

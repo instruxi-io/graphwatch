@@ -195,10 +195,10 @@ func TestCredentialsFileApiKey(t *testing.T) {
 func TestResolveBaseURLOrder(t *testing.T) {
 	home := t.TempDir()
 	writeStored(t, filepath.Join(home, ".enforcer"), secretStoredKey, "https://stored.example/")
-	env := map[string]string{"GRAPH_BASE_URL": "https://env.example"}
+	env := map[string]string{"GRAPH_BASE_URL": "https://env.example", "ENFORCER_BASE_URL": "https://enforcer-env.example/"}
 	flags := authFlags{base: "https://flag.example"}
 
-	for _, want := range []string{"https://flag.example", "https://env.example", "https://stored.example", defaultBaseURL} {
+	for _, want := range []string{"https://flag.example", "https://env.example", "https://enforcer-env.example", "https://stored.example", defaultBaseURL} {
 		_, _, base, err := resolveCredential(mapEnv(env), home, flags)
 		if err != nil {
 			t.Fatal(err)
@@ -211,6 +211,8 @@ func TestResolveBaseURLOrder(t *testing.T) {
 			flags.base = ""
 		case "https://env.example":
 			delete(env, "GRAPH_BASE_URL")
+		case "https://enforcer-env.example":
+			delete(env, "ENFORCER_BASE_URL")
 		case "https://stored.example":
 			writeStored(t, filepath.Join(home, ".enforcer"), secretStoredKey, "")
 		}
