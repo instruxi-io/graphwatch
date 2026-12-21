@@ -210,3 +210,29 @@ func TestParseSSERetry(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A closed frame's retry: is a hint and never longer than the back-off's own
+// ceiling: a server that sent an hour would otherwise stop the view for an hour.
+func TestStreamRetryHintIsCapped(t *testing.T) {
+	fastStream(t, 5*time.Millisecond, time.Hour) // the ceiling is 320ms
+	srv := newStreamServer(t, func(n int, _ string) string {
+		if n == 1 {
+			return readyFrame + "event: closed\nretry: 3600000\ndata: {\"reason\":\"shutting_down\"}\n\n"
+		}
+		return readyFrame
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	newClient(srv.URL, apiKey("k")).streamFrom(ctx, "g", "", func(ev sseEvent) {
+		if at, _ := srv.connects(); len(at) > 1 {
+			cancel()
+		}
+	}, func(string) {})
+	at, _ := srv.connects()
+	if len(at) < 2 {
+		t.Fatalf("%d connects in 3s after a closed frame asking for an hour", len(at))
+	}
+	if gap := at[1].Sub(at[0]); gap < streamBackoffMax || gap > 2*time.Second {
+		t.Fatalf("reconnected %v after a closed frame asking for an hour, want about %v", gap, streamBackoffMax)
+	}
+}

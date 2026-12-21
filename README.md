@@ -202,13 +202,15 @@ terminal sends when it closes and a multiplexer such as Herdr when it closes a
 pane or stops (twice, a few tens of milliseconds apart), does the same: the
 terminal is put back (main screen, cursor shown, colours and any mouse
 reporting reset) and graphwatch exits 0. A second SIGHUP during that is
-ignored.
+ignored. A graphwatch started with SIGHUP ignored (`nohup graphwatch tail
+<graph> > log &`, or after `trap '' HUP` in a shell) leaves it ignored, in
+every command, and keeps running when its terminal closes.
 
 The stream (`GET /graphs/{id}/stream`) reconnects on its own. A `closed` frame
 is acted on: `access_revoked` stops the stream (the view keeps polling),
 `credential_expired` reads the credential again (a helper refreshes it, an
 `--api-key-file` is read again) before reconnecting, and the frame's `retry`
-is waited for. A connection that lasted under five seconds does not reset the
+is waited for, up to the back-off's ceiling (15 s). A connection that lasted under five seconds does not reset the
 back-off (1 s, doubling to 15 s), so a server that keeps closing at once is
 asked less and less often. The header says `live` again on the first frame
 after a reconnect.
@@ -233,11 +235,17 @@ multiplexer's plugin.
   cancelled); a step over its cap or held is not counted as running.
 - `state` is the first of these that holds: `offline` (the last read of the
   graph failed), `needs_you` (the list is not empty), `running` (a step is
-  running), `done` (every step is finished), else `idle`.
-- `updated_at` is when the content last changed, in UTC.
+  running), `done` (every step is finished), else `idle`. When graphwatch
+  exits it writes `stopped` once, with the counts it last drew, so a reader can
+  tell a viewer that has gone from a plan where nothing moves. (A graphwatch
+  that is killed outright, with SIGKILL, cannot.)
+- `updated_at` is when the content last changed, in UTC. It does not say the
+  viewer is alive: a live viewer on a quiet plan keeps an old one.
 
-The file is first written once the graph has been read (or failed to be). It is
-left in place when graphwatch exits; `updated_at` says how old it is.
+The file is first written once the graph and the needs-you list have been read,
+so that `needs_you` is a count and not a guess; the one exception is a graph
+that cannot be read, which is `offline` at once. It is left in place, as
+`stopped`, when graphwatch exits.
 
 ## Commands
 

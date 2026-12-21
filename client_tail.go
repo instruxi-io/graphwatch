@@ -83,7 +83,7 @@ func (c *client) streamFrom(ctx context.Context, graphID, last string, fn func(s
 				case closed.Reason == "credential_expired" || closed.Action == "refresh_credential":
 					fresh = true // re-read the credential (a helper refreshes, a key file is read again)
 				}
-				wait = closed.retry
+				wait = min(closed.retry, streamBackoffMax) // a hint, not a lock: an hour would leave the view "reconnecting" for an hour
 			}
 		} else if resp != nil {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

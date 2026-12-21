@@ -465,6 +465,9 @@ loop:
 			}
 		}
 	}
+	if status != nil { // the viewer is going: a reader must not take the last state for a live one
+		status.write(watchStopped(g.ID, v, needs), true)
+	}
 	cancel()
 	wg.Wait()
 	restore()

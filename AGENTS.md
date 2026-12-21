@@ -123,9 +123,15 @@ and say so in the commit.
     through `altOff`. Contexts that end a view take `stopSignals`, which
     include SIGHUP (closing a pane sends it twice, never SIGTERM): the first
     ends the loop, the restore runs and the exit code is 0; `keepHangup` in
-    `main` keeps a second one from killing the process half way.
+    `main` keeps a second one from killing the process half way. A process
+    started with SIGHUP ignored (nohup) leaves it out of both
+    (`hangupIgnored`, read before anything subscribes, because subscribing
+    turns an ignored signal back on): a long-running command must outlive its
+    terminal.
     `--status-file` writes only when its summary changes (`statusWriter`), and
-    always through a rename.
+    always through a rename. It is not written until the needs-you list has been
+    read (a guessed `needs_you: 0` would say "running" about a plan that waits
+    on a person), and the loop's exit writes `stopped` once.
 
 ## Credentials
 

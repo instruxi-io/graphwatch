@@ -44,10 +44,17 @@ func TestStatusFile(t *testing.T) {
 		t.Fatalf("written before the first read: %v", err)
 	}
 
-	// The graph read, the needs-you list not yet: what the header shows.
+	// The graph read, the needs-you list not yet: no file. needs_you 0 would be
+	// a guess, and state "running" on a plan where four things wait on a person
+	// would be wrong until the list arrives.
 	w.write(watchStatus(fxGraph, v, needs, readOK))
-	if s := load(); s.State != stateRunning || s.NeedsYou != 0 || s.Running != 1 || s.Done != 1 || s.Total != 8 || s.Graph != fxGraph {
-		t.Fatalf("before needs-you: %+v", s)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("written before the needs-you list was read: %v", err)
+	}
+	// A graph that cannot be read is offline whatever the list says.
+	w.write(watchStatus(fxGraph, v, needs, readFailed))
+	if s := load(); s.State != stateOffline {
+		t.Fatalf("offline before needs-you: %+v", s)
 	}
 
 	needs.update(read)
@@ -83,6 +90,19 @@ func TestStatusFile(t *testing.T) {
 	w.write(watchStatus(fxGraph, v, needs, readOK))
 	if s := load(); s.State != stateIdle {
 		t.Fatalf("idle: %+v", s)
+	}
+
+	// The viewer exits: the file says stopped, with the counts last drawn, and
+	// a later reader cannot take the old idle for a live viewer.
+	idle := load()
+	w.write(watchStopped(fxGraph, v, needs), true)
+	if s := load(); s.State != stateStopped || s.Done != 1 || s.Total != 2 || s.NeedsYou != 0 || s.Graph != fxGraph || s.UpdatedAt == idle.UpdatedAt {
+		t.Fatalf("stopped: %+v (before: %+v)", s, idle)
+	}
+
+	// A view with no needs-you list at all (nothing to wait for) is ready at once.
+	if _, ok := watchStatus(fxGraph, v, nil, readOK); !ok {
+		t.Fatal("no needs-you list: the summary is not ready")
 	}
 
 	// Atomic: the temporary files are renamed away, none is left behind.
