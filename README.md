@@ -321,11 +321,12 @@ A review item of a kind graphwatch does not know, with no actions on its row,
 offers nothing ("answer this one in the app, or update graphwatch"): a
 guessed approve or reject would only be refused.
 
-A server that does not serve the frontier, or sends no `held` list (an empty
-list is an answer; a missing one is an older server), gets the list worked
-out locally: open review items plus the gates whose status is active, failed
-or needs_review and whose prerequisites, by the graph's
-`dependency_edge_type`, are all done. The listing then says "worked out
+A server that does not serve the frontier, sends no `held` list (an empty
+list is an answer; a missing one is an older server), or refuses a graph that
+is not a dag (mode `graph`: `409 graph_not_acyclic`, which both servers
+answer), gets the list worked out locally: open review items plus the gates
+whose status is active, failed or needs_review and whose prerequisites, by the
+graph's `dependency_edge_type`, are all done. The listing then says "worked out
 locally", and a gate held by its decision cannot be seen.
 
 ## Attended mode

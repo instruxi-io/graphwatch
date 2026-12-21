@@ -41,6 +41,14 @@ type fakeRefusal struct {
 	code   string
 }
 
+// fakeRaw is a route that answers this status and body as written, for an
+// error shape the envelope helpers do not make (Graph Watch Lite's refusals
+// are {"error":"<code>"}).
+type fakeRaw struct {
+	status int
+	body   string
+}
+
 type fakeReply struct {
 	status int
 	body   map[string]any
@@ -92,6 +100,10 @@ func newFakeAPI(t *testing.T, routes map[string]any) *fakeAPI {
 				env[k] = v
 			}
 			json.NewEncoder(w).Encode(env)
+			return
+		case fakeRaw:
+			w.WriteHeader(d.status)
+			w.Write([]byte(d.body))
 			return
 		case fakeRefusal:
 			w.WriteHeader(d.status)

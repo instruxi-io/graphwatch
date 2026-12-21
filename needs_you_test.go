@@ -271,6 +271,121 @@ func TestNeedsYouFallbackWorksOutGatesLocally(t *testing.T) {
 	}
 }
 
+// A graph whose mode is "graph" has no frontier: both servers answer
+// GET /frontier with 409 graph_not_acyclic. Its review queue and gates can
+// still be read, so every view falls back to the local list and says why;
+// before this, inbox, attend and review failed on such a graph and the watch
+// view's badge and review count vanished without a word.
+func TestNeedsYouFallbackOnGraphNotAcyclic(t *testing.T) {
+	for name, fr := range map[string]any{
+		"lite":   fakeRaw{409, `{"error":"graph_not_acyclic"}`},
+		"hosted": fakeRefusal{409, "graph_not_acyclic"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			routes := map[string]any{
+				"/graphs/g1": map[string]any{"id": "g1", "slug": "g", "mode": "graph", "dependency_edge_type": "requires"},
+				"/graphs/g1/review": []any{
+					map[string]any{"id": "rejections_exhausted:n1:1", "kind": "rejections_exhausted", "graph_id": "g1",
+						"node_id": "n1", "node_key": "flaky", "created_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+						"actions": []string{"retry"}},
+				},
+				"/graphs/g1/frontier": fr,
+				"/graphs/g1/nodes": []any{
+					map[string]any{"id": "n1", "key": "flaky", "type": "task", "status": "needs_review"},
+					map[string]any{"id": "n2", "key": "ship_gate", "type": "gate", "status": "active",
+						"data": map[string]any{"options": []string{"y", "n"}}},
+				},
+				"/graphs/g1/edges": []any{},
+				"/graphs/g1/summary": map[string]any{"by_work_state": map[string]any{
+					"finished": 1, "looking_for_work": 1}},
+			}
+			f := newFakeAPI(t, routes)
+			c := newClient(f.URL, apiKey("k"))
+			read, err := collectInbox(context.Background(), c, "g1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !read.Local || read.LocalWhy != localNotDag || read.Held != -1 || read.Review != 1 || len(read.Entries) != 2 {
+				t.Fatalf("read %+v", read)
+			}
+
+			out, errOut, code := runCLI(t, f, "inbox", "g1", "--no-color")
+			if code != 0 || !strings.Contains(out, "flaky") || !strings.Contains(out, "ship_gate") ||
+				!strings.Contains(out, "worked out locally: this graph is not a dag") {
+				t.Errorf("inbox code %d:\n%s%s", code, out, errOut)
+			}
+			out, errOut, code = runCLI(t, f, "review", "g1", "--no-color")
+			if code != 0 || !strings.Contains(out, "rejections_exhausted") || !strings.Contains(out, "ship_gate") ||
+				!strings.Contains(out, "worked out locally") {
+				t.Errorf("review code %d:\n%s%s", code, out, errOut)
+			}
+			attendIn = strings.NewReader("")
+			t.Cleanup(func() { attendIn = nil })
+			out, errOut, code = runCLI(t, f, "attend", "g1")
+			if code != 0 || !strings.Contains(out, "2 need you (worked out locally: this graph is not a dag") {
+				t.Errorf("attend code %d:\n%s%s", code, out, errOut)
+			}
+			f.onlyReads(t)
+
+			// The watch view reads it through startNeeds, which drops an error
+			// without a sound: the badge and the review count must be there.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			n := &needsYou{}
+			ov := &overlays{}
+			got := make(chan struct{}, 1)
+			startNeeds(ctx, c, "g1", n, nil, nil, func(r inboxRead) {
+				ov.needs(r)
+				select {
+				case got <- struct{}{}:
+				default:
+				}
+			})
+			select {
+			case <-got:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the watch read never arrived: the 409 was dropped")
+			}
+			items, known := n.snapshot()
+			if !known || len(items) != 2 || !n.isLocal() {
+				t.Errorf("needs %+v known %v local %v", items, known, n.isLocal())
+			}
+			ov.refresh(ctx, c, "g1")
+			l := headerLine(ov.snapshot(), 400)
+			if !strings.Contains(l, "1 to review") || strings.Contains(l, "held") {
+				t.Errorf("header %q", l)
+			}
+			v := newView()
+			v.title, v.ov = "g", ov
+			v.ask = &asker{needs: n}
+			if frame := v.frame(160, 30, 0.1); !strings.Contains(frame, "needs you: 2") {
+				t.Errorf("badge:\n%s", frame)
+			}
+		})
+	}
+}
+
+// Only the frontier's "this graph is not a dag" answer is a reason to fall
+// back. Any other refusal, or a server that is down, is still an error: a
+// quiet fallback there would hide a held gate behind a guess.
+func TestNeedsYouOtherFrontierErrorsStayErrors(t *testing.T) {
+	for name, fr := range map[string]any{
+		"another conflict": fakeRefusal{409, "something_else"},
+		"server error":     fakeRefusal{500, "internal"},
+		"forbidden":        fakeRefusal{403, "forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t, map[string]any{
+				"/graphs/g1/review":   []any{},
+				"/graphs/g1/frontier": fr,
+			})
+			if _, err := collectInbox(context.Background(), newClient(f.URL, apiKey("k")), "g1"); err == nil {
+				t.Fatal("a frontier error was swallowed")
+			}
+		})
+	}
+}
+
 // A review item of a kind graphwatch does not know, with no actions on its
 // row, offers nothing: no guessed approve or reject.
 func TestUnknownKindOffersNothing(t *testing.T) {

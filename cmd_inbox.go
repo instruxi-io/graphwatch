@@ -103,18 +103,28 @@ func truncate(s string, n int) string {
 // everywhere: the inbox, attend, the watch view's badge, panel and header.
 type inboxRead struct {
 	Entries []inboxEntry
-	// Local is true when the server sent no held list (an older server, or
-	// one that does not serve the frontier): the ready gates were then worked
-	// out here from statuses and edges, and held gates cannot be seen.
-	Local bool
+	// Local is true when the server gave no held list (an older server, one
+	// that does not serve the frontier, or a graph that is not a dag, which has
+	// no frontier): the ready gates were then worked out here from statuses
+	// and edges, and held gates cannot be seen. LocalWhy says which.
+	Local    bool
+	LocalWhy string
 	// Held is the length of the frontier's held list; -1 when Local.
 	Held int
 	// Review is how many entries are open review rows.
 	Review int
 }
 
+// Why a list was worked out here (inboxRead.LocalWhy).
+const (
+	localNoHeld = "this server sends no held list"
+	localNotDag = "this graph is not a dag and has no frontier"
+)
+
 // localNote is the footer that says the list was not the server's.
-const localNote = "worked out locally: this server sends no held list, so a gate held by its decision is not shown"
+func localNote(r inboxRead) string {
+	return "worked out locally: " + r.LocalWhy + ", so a gate held by its decision is not shown"
+}
 
 // collectInbox reads what needs a person once. attend, the inbox and the watch
 // view all call it, so they cannot disagree. Reads only.
@@ -124,11 +134,16 @@ func collectInbox(ctx context.Context, c *client, graphID string) (inboxRead, er
 		return inboxRead{}, err
 	}
 	fr, err := c.frontier(ctx, graphID)
-	if err != nil && !frontierMissing(err) {
+	why := localNoHeld
+	switch {
+	case err == nil, frontierMissing(err):
+	case frontierNotAcyclic(err):
+		why = localNotDag
+	default:
 		return inboxRead{}, err
 	}
 	if err != nil || !fr.HeldSent {
-		return collectLocal(ctx, c, graphID, items)
+		return collectLocal(ctx, c, graphID, items, why)
 	}
 	read := inboxRead{Held: len(fr.Held)}
 	keys := map[string]string{}
@@ -188,8 +203,8 @@ const inAppNote = "answer this one in the app, or update graphwatch"
 
 // collectLocal is the list for a server that sends no held list: the open
 // review rows and the gates worked out here from statuses and the graph's own
-// dependency edge type.
-func collectLocal(ctx context.Context, c *client, graphID string, items []apiReviewItem) (inboxRead, error) {
+// dependency edge type. why is the reason, for the footer.
+func collectLocal(ctx context.Context, c *client, graphID string, items []apiReviewItem, why string) (inboxRead, error) {
 	nodes, err := c.nodesFull(ctx, graphID)
 	if err != nil {
 		return inboxRead{}, err
@@ -206,7 +221,7 @@ func collectLocal(ctx context.Context, c *client, graphID string, items []apiRev
 	for _, n := range nodes {
 		keys[n.ID] = n.Key
 	}
-	read := inboxRead{Local: true, Held: -1}
+	read := inboxRead{Local: true, LocalWhy: why, Held: -1}
 	for _, it := range items {
 		if it.open() {
 			read.Entries = append(read.Entries, reviewEntry(it, keys))
@@ -329,7 +344,7 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 	if len(entries) == 0 {
 		fmt.Fprintln(env.out, "nothing needs you")
 		if read.Local {
-			fmt.Fprintln(env.out, localNote)
+			fmt.Fprintln(env.out, localNote(read))
 		}
 		if watch > 0 {
 			return watchInbox(ctx, env, graphID, kind, entries, watch)
@@ -346,7 +361,7 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 	env.table([]string{"#", "KIND", "ID", "NODE", "AGE", "DETAIL", "ACTIONS"}, rows)
 	fmt.Fprintln(env.out, "\nanswer a review item: graphwatch resolve <graph> <item> <action>  (actions are listed per item)\ndecide a gate:        graphwatch decide <graph> <node> <decision>  (a held gate is decided again)")
 	if read.Local {
-		fmt.Fprintln(env.out, localNote)
+		fmt.Fprintln(env.out, localNote(read))
 	}
 	if watch > 0 {
 		return watchInbox(ctx, env, graphID, kind, entries, watch)

@@ -86,3 +86,13 @@ func frontierMissing(err error) bool {
 	var ae *apiError
 	return notServed(err) || (errors.As(err, &ae) && ae.status == http.StatusNotFound)
 }
+
+// frontierNotAcyclic says the graph has no frontier because it is not a dag:
+// both servers answer 409 graph_not_acyclic to a graph whose mode is "graph"
+// (loops allowed), however many edges it has. The graph is fine and its
+// review queue and gates can be read; there is just no held list to read.
+func frontierNotAcyclic(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusConflict &&
+		(ae.code == "graph_not_acyclic" || ae.detail == "graph_not_acyclic")
+}

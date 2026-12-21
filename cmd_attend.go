@@ -163,7 +163,7 @@ func wakeOn(wake chan<- struct{}) func(sseEvent) {
 // localSuffix marks a count that was worked out here, not read from the server.
 func localSuffix(r inboxRead) string {
 	if r.Local {
-		return " (worked out locally: this server sends no held list)"
+		return " (worked out locally: " + r.LocalWhy + ")"
 	}
 	return ""
 }

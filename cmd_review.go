@@ -186,7 +186,7 @@ func printGatesAwaiting(ctx context.Context, env *cliEnv, graphID string) int {
 		env.table([]string{"KEY", "TITLE", "STATE", "OPTIONS"}, rows)
 	}
 	if read.Local {
-		fmt.Fprintln(env.out, localNote)
+		fmt.Fprintln(env.out, localNote(read))
 	}
 	return exitOK
 }

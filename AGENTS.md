@@ -54,7 +54,8 @@ and say so in the commit.
    on `GET /frontier`, its `held` entries (`gate_held` is decided again; any
    other with no review row is shown with no action). Every count of it is its
    length. Work it out locally only when the server sends no `held` list
-   (absent, not empty), and say so on screen. Never offer a guessed action:
+   (absent, not empty) or answers `409 graph_not_acyclic` (a graph in mode
+   `graph` has no frontier), and say so on screen. Never offer a guessed action:
    a kind with no row actions and no table entry is answered in the app.
    The kind table (`kindActions`) is checked against `testdata/dagspec`, a
    copy of enforcer-dag's `spec/statuses.json`; refresh it with
