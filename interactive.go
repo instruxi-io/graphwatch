@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 )
 
 // The bare command: a keyboard picker over the graphs you can see. Key
@@ -330,9 +329,13 @@ func sttyRaw() (restore func(), err error) {
 	}, nil
 }
 
+// altOn enters the alternate screen and hides the cursor; altOff undoes it:
+// colours reset, any mouse reporting off (graphwatch turns none on, but a
+// program that crashed before it may have), the cursor shown, the main
+// screen back. Every full-screen view leaves through altOff.
 const (
 	altOn  = "\x1b[?1049h\x1b[?25l\x1b[2J"
-	altOff = "\x1b[0m\x1b[?25h\x1b[?1049l"
+	altOff = "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[?1049l"
 )
 
 // runPicker is the interactive loop. It returns the exit code. keys is the
@@ -344,7 +347,7 @@ func runPicker(keyFile, base string, fps int, continuous bool, keys <-chan strin
 		fmt.Fprintln(os.Stderr, strings.TrimPrefix(err.Error(), "graphwatch: "))
 		return exitUsage
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	defer stop()
 	c := newClient(baseURL, cred)
 
@@ -376,11 +379,15 @@ func runPicker(keyFile, base string, fps int, continuous bool, keys <-chan strin
 		st = pickerUpdate(st, "") // re-clamp
 	}
 	reload()
+	winch, stopWinch := resizeSignals()
+	defer stopWinch()
 	for {
 		draw(st)
 		select {
 		case <-ctx.Done():
 			return exitOK
+		case <-winch: // drawn again at the new size at the top of the loop
+			continue
 		case k, ok := <-keys:
 			if !ok {
 				return exitOK
@@ -395,8 +402,10 @@ func runPicker(keyFile, base string, fps int, continuous bool, keys <-chan strin
 			case "watch", "mycelium", "waterfall", "tree":
 				os.Stdout.WriteString(altOff)
 				watchPane = map[string]string{"waterfall": "waterfall", "tree": "tree"}[st.action]
+				auto := watchAuto
+				watchAuto = st.action == "watch" // enter is the default view: it follows the size
 				launchWatch(ctx, c, st.chosen, st.action == "mycelium", fps, continuous, keys)
-				watchPane = ""
+				watchPane, watchAuto = "", auto
 				os.Stdout.WriteString(altOn)
 				st.message = ""
 			case "tail":
@@ -417,6 +426,10 @@ func reportMsg(err error) string {
 
 func draw(s pickerState) {
 	w, h := termSize()
+	if tooSmall(w, h) {
+		os.Stdout.WriteString("\x1b[H\x1b[2J" + cut(tooSmallText, w))
+		return
+	}
 	var b strings.Builder
 	b.WriteString("\x1b[H")
 	for _, l := range renderPicker(s, w, h) {

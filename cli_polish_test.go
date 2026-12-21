@@ -184,21 +184,16 @@ func TestVersionFlagPrintsVersion(t *testing.T) {
 	}
 }
 
-func TestTerminalTooSmallMessage(t *testing.T) {
-	size := func(w, h int) func() (int, int, bool) { return func() (int, int, bool) { return w, h, true } }
-	if got := watchTermProblem(true, false, false, size(40, 10)); !strings.HasPrefix(got, "graphwatch needs a terminal of at least 80x24") {
-		t.Errorf("40x10: %q", got)
-	}
-	if got := watchTermProblem(true, false, false, size(80, 24)); got != "" {
-		t.Errorf("80x24 must be allowed, got %q", got)
-	}
-	if got := watchTermProblem(true, false, false, func() (int, int, bool) { return 0, 0, false }); got != "" {
-		t.Errorf("unknown size must not block, got %q", got)
+// A small terminal is never a reason to refuse: the view draws the tree, or
+// one line asking for room, and follows the terminal as it grows.
+func TestTerminalProblems(t *testing.T) {
+	if got := watchTermProblem(true, false, false); got != "" {
+		t.Errorf("a colour terminal of any size must be allowed, got %q", got)
 	}
 	for name, got := range map[string]string{
-		"not a tty": watchTermProblem(false, false, false, size(100, 30)),
-		"no colour": watchTermProblem(true, true, false, size(100, 30)),
-		"dumb":      watchTermProblem(true, false, true, size(100, 30)),
+		"not a tty": watchTermProblem(false, false, false),
+		"no colour": watchTermProblem(true, true, false),
+		"dumb":      watchTermProblem(true, false, true),
 	} {
 		if got == "" || strings.Contains(got, "\x1b") {
 			t.Errorf("%s: %q", name, got)

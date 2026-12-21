@@ -23,6 +23,13 @@ func init() {
 // watch view opens on that pane instead of the graph. "" opens on the graph.
 var watchPane string
 
+// watchAuto is --layout auto (the default): the watch view picks layers or
+// the tree by the terminal's size until a layout key chooses one.
+var watchAuto bool
+
+// watchStatusFile is --status-file: "" writes none.
+var watchStatusFile string
+
 func (p *waterfallPane) setOpen(o bool) { p.mu.Lock(); p.open = o; p.mu.Unlock() }
 
 const waterfallUsage = "usage: graphwatch waterfall [--json] [--follow] [--linear] [--interval <s>] [--width <n>] <graph>"
@@ -290,16 +297,23 @@ func followWaterfall(ctx context.Context, c *client, graphID, title string, line
 		defer undo()
 		keys = readKeys(ctx, os.Stdin)
 	}
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?25l\x1b[2J")
-	defer os.Stdout.WriteString("\x1b[0m\x1b[?25h\x1b[?1049l")
+	os.Stdout.WriteString(altOn)
+	defer os.Stdout.WriteString(altOff)
 	w, h := termSize()
 	frameT := time.NewTicker(250 * time.Millisecond)
 	defer frameT.Stop()
+	winch, stopWinch := resizeSignals()
+	defer stopWinch()
 	var scr screen
 	for {
 		select {
 		case <-ctx.Done():
 			return exitOK
+		case <-winch:
+			if nw, nh := termSize(); nw != w || nh != h {
+				w, h = nw, nh
+				scr.reset()
+			}
 		case k, ok := <-keys:
 			if !ok {
 				return exitOK
@@ -315,7 +329,11 @@ func followWaterfall(ctx context.Context, c *client, graphID, title string, line
 				w, h = nw, nh
 				scr.reset()
 			}
-			if out := scr.diff(p.frame(title, w, h, waterfallKeys)); out != "" {
+			frame := tinyFrame(w, h)
+			if !tooSmall(w, h) {
+				frame = p.frame(title, w, h, waterfallKeys)
+			}
+			if out := scr.diff(frame); out != "" {
 				os.Stdout.WriteString(out)
 			}
 		}

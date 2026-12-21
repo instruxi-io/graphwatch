@@ -104,6 +104,9 @@ func runTail(ctx context.Context, env *cliEnv, args []string) int {
 			finish()
 		}
 	}, func(s string) {
+		if s == "live" { // tail's output is the events; a reconnect is worth a line, its success is not
+			return
+		}
 		fmt.Fprintln(env.errOut, "graphwatch:", s)
 		if strings.HasPrefix(s, "refused") {
 			code = exitRuntime

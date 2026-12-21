@@ -337,6 +337,7 @@ func (c *client) edges(ctx context.Context, id string) ([]apiEdge, error) {
 type sseEvent struct {
 	Event, ID string
 	Data      json.RawMessage
+	Retry     time.Duration // the frame's retry: field (a closed frame carries one), 0 when absent
 }
 
 type streamRow struct {
@@ -367,6 +368,10 @@ func parseSSE(r io.Reader, fn func(sseEvent)) error {
 			ev.Event = strings.TrimSpace(line[len("event:"):])
 		case strings.HasPrefix(line, "id:"):
 			ev.ID = strings.TrimSpace(line[len("id:"):])
+		case strings.HasPrefix(line, "retry:"):
+			if ms, err := strconv.Atoi(strings.TrimSpace(line[len("retry:"):])); err == nil && ms >= 0 {
+				ev.Retry = time.Duration(ms) * time.Millisecond
+			}
 		case strings.HasPrefix(line, "data:"):
 			ev.Data = json.RawMessage(strings.TrimSpace(line[len("data:"):]))
 		}

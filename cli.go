@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -122,7 +121,7 @@ func dispatch(args []string, stdout, stderr io.Writer) (code int, handled bool) 
 	if cmd.name == "logout" {
 		return runLogout(args[1:], stdout, stderr), true
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
 	defer cancel()
 	return runCommand(ctx, cmd, args[1:], stdout, stderr), true
 }

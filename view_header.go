@@ -167,6 +167,8 @@ func (o *overlays) stream(ev sseEvent) {
 func (o *overlays) link(status string) {
 	o.set(func(s *headerState) {
 		switch {
+		case status == "live": // the first frame after a (re)connect
+			s.Stream = "live"
 		case status == "reconnecting":
 			s.Stream = "reconnecting"
 		case strings.HasPrefix(status, "refused"):
