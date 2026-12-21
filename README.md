@@ -395,6 +395,14 @@ view never condenses.
 The header shows the epoch, work_state counts, review holds, recruiting demand
 and the stream cursor. `--no-overlays` drops it back to a plain header.
 
+On a graph with a loop the epoch segment reads `epoch 3 of 20 · 2 completed`:
+the epoch it is on, how many the loop is scheduled for (its `max_epochs`) and
+how many have run to the end. A loop with no cap reads `epoch 3 · 2 completed ·
+looping, no cap`. An epoch counts as completed when every node in it was done
+or the loop itself started the next one; an epoch ended by a manual reset does
+not count, and the current epoch counts once the graph has nothing left to do
+(its cooldown, or the last one scheduled).
+
 ## Watch view: what needs you
 
 The top line carries a `needs you: N` badge, read from the same inbox as

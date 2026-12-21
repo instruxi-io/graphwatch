@@ -207,10 +207,21 @@ func retry(ctx context.Context, fn func() error) error {
 }
 
 type apiGraph struct {
-	ID                 string `json:"id"`
-	Slug               string `json:"slug"`
-	Name               string `json:"name"`
-	DependencyEdgeType string `json:"dependency_edge_type"`
+	ID                 string   `json:"id"`
+	Slug               string   `json:"slug"`
+	Name               string   `json:"name"`
+	DependencyEdgeType string   `json:"dependency_edge_type"`
+	Lifecycle          string   `json:"lifecycle"`
+	Idle               bool     `json:"idle"`
+	Loop               *apiLoop `json:"loop"`
+}
+
+// apiLoop is a graph's loop: when it starts the next epoch and how many it
+// is scheduled for. MaxEpochs is nil when the loop has no cap.
+type apiLoop struct {
+	On              string `json:"on"`
+	CooldownSeconds int    `json:"cooldown_seconds"`
+	MaxEpochs       *int   `json:"max_epochs"`
 }
 
 type apiNode struct {
