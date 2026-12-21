@@ -68,6 +68,15 @@ and say so in the commit.
    (absent, not empty) or answers `409 graph_not_acyclic` (a graph in mode
    `graph` has no frontier), and say so on screen. Never offer a guessed action:
    a kind with no row actions and no table entry is answered in the app.
+   **One rule for a row's actions** (`actionsFor`, `cmd_inbox.go`): an
+   `actions` field that is there and empty (or blank words only) means nothing
+   resolves the item now, so no command is offered and `resolve` refuses any
+   word (a word a non-empty list leaves out too; `merge --into` is the one
+   exception, which the service takes with a target); a field that is not
+   there (or `null`) means the kind's table. The two are told apart by a nil
+   slice against a non-nil empty one, from the decoder (`apiReviewItem.Actions`)
+   to `inboxEntry.Actions` and its `--json`: keep it so in any new code that
+   copies or marshals a row. The plugin's dispatch status follows the same rule.
    The kind table (`kindActions`) is checked against `testdata/dagspec`, a
    copy of enforcer-dag's `spec/statuses.json`; refresh it with
    `scripts/sync-dagspec.sh <enforcer-dag checkout> [commit]`, never by hand.

@@ -156,8 +156,9 @@ type askEffect struct {
 // choicesFor is what can be picked for an item: a gate's own options, else
 // approve/reject (what decide takes on a gate that lists none); a review
 // item's actions as inbox and attend show them. A review item of a kind
-// graphwatch does not know, and a held step with no review item, offer
-// nothing: a guessed word would only be refused by the server.
+// graphwatch does not know, a row that lists no action, and a held step with
+// no review item, offer nothing: a guessed word would only be refused by the
+// server.
 func choicesFor(e inboxEntry) []string {
 	switch e.Type {
 	case "gate":
@@ -223,6 +224,9 @@ func startAnswer(s askState, e inboxEntry) (askState, askEffect) {
 	choices := choicesFor(e)
 	if len(choices) == 0 {
 		s.mode = askClosed
+		if e.nothingResolves() {
+			return s, askEffect{say: itemLabel(e) + ": " + nothingNote}
+		}
 		return s, askEffect{say: itemLabel(e) + ": " + inAppNote}
 	}
 	s.mode, s.item, s.choices, s.choice, s.text = askPick, e, choices, 0, ""

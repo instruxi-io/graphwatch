@@ -268,7 +268,7 @@ move the cursor or clear your screen; `--json` output is untouched.
 | `graphwatch review` | human review items holding a graph (`--open`, `--all`), then the gates awaiting a decision; `review show <graph> <item>` | `graphwatch review <graph>` |
 | `graphwatch decide` | record an arbitrator's decision on a gate node, named by key, id, or the start of its id as `inbox` shows it (`--note`, `--follow-up`, repeatable); prints the node's new status and the nodes it released | `graphwatch decide <graph> ship-gate ship --note "smoke passed"` |
 | `graphwatch inbox` | one numbered list of what needs a person (see [What needs you](#what-needs-you)), each with the actions that answer it; prints `nothing needs you` when empty | `graphwatch inbox <graph> [--watch secs] [--kind review|gate|held]` |
-| `graphwatch resolve` | answer a review item with any action the service takes for its kind: `approve`, `reject`, `rejudge`, `accept`, `override`, `keep`, `merge`, `discard`, `keep_a`/`keep_b`/`keep_both`, `dismiss`, `retry`, `reply`, `fail`. Flags: `--note` (required for override), `--into` (merge target), `--text` (reply), `--profile` (approve an undecided route, the hosted service's), `--max-turns` and `--max-usd` (continue on a step over its cap: the raised cap, one at least; whole turns of 1 or more, dollars above 0), `--token-budget` (continue on a graph over its token budget, Graph Watch Lite's: the new budget, above the tokens used). `continue` on an over-cap or over-budget item without its raised limit is refused here, with the server's own sentence, before anything is sent (see [Over a cap](#over-a-cap)). Otherwise graphwatch does not check the word against the kind: a wrong one prints the service's 400 and the item's kind. `inbox` and `attend` list each item's actions. `<item>` is the id `inbox` shows, a unique prefix of it (4 characters or more, with or without the kind in front), or the whole id; a prefix that fits several lists them and sends nothing. Prints the node's new status and its dependents. Needs arbitrator rights | `graphwatch resolve <graph> run:3f9a rejudge`, `graphwatch resolve <graph> obs:12 merge --into obs:7`, `graphwatch resolve <graph> node_over_cap:01a2... continue --max-turns 120` |
+| `graphwatch resolve` | answer a review item with any action the service takes for its kind: `approve`, `reject`, `rejudge`, `accept`, `override`, `keep`, `merge`, `discard`, `keep_a`/`keep_b`/`keep_both`, `dismiss`, `retry`, `reply`, `fail`. Flags: `--note` (required for override), `--into` (merge target), `--text` (reply), `--profile` (approve an undecided route, the hosted service's), `--max-turns` and `--max-usd` (continue on a step over its cap: the raised cap, one at least; whole turns of 1 or more, dollars above 0), `--token-budget` (continue on a graph over its token budget, Graph Watch Lite's: the new budget, above the tokens used). `continue` on an over-cap or over-budget item without its raised limit is refused here, with the server's own sentence, before anything is sent (see [Over a cap](#over-a-cap)). A row that lists its own actions is the service's answer to what resolves it now: a word it does not list is refused here, and a row that lists none is refused for any word, with a sentence saying nothing resolves it now and that it is answered in the app (exit 2; nothing is sent; `merge --into <id>` is the one word left to the service, which takes it on an observation whose row leaves merge out). A row with no actions field is left to the service, which prints its 400 and the item's kind for a wrong word. `inbox` and `attend` list each item's actions. `<item>` is the id `inbox` shows, a unique prefix of it (4 characters or more, with or without the kind in front), or the whole id; a prefix that fits several lists them and sends nothing. Prints the node's new status and its dependents. Needs arbitrator rights | `graphwatch resolve <graph> run:3f9a rejudge`, `graphwatch resolve <graph> obs:12 merge --into obs:7`, `graphwatch resolve <graph> node_over_cap:01a2... continue --max-turns 120` |
 | `graphwatch attend` | follow a graph and answer what needs you inline (see Attended mode); `--poll` sets the re-read interval in seconds, default 15 | `graphwatch attend <graph>` |
 | `graphwatch epochs` | replay history; `epochs show <graph> <epoch>` | `graphwatch epochs <graph>` |
 | `graphwatch access` | who can reach a graph (`--full-ids`) | `graphwatch access <graph>` |
@@ -383,10 +383,16 @@ panel and header all read one list, and the number shown anywhere is its
 length. It is what the server says needs a person:
 
 1. every open review item, with the actions its row lists (Graph Watch Lite
-   lists the ones that resolve it now); a row that lists none (the hosted
-   service's) gets its kind's actions from graphwatch's table, which is
-   checked against the shared spec (`testdata/dagspec`, copied by
-   `scripts/sync-dagspec.sh`);
+   lists the ones that resolve it now). **One rule for the list**: a row whose
+   `actions` field is there and empty (or only blank words) means nothing
+   resolves it as it stands, so graphwatch offers no command for it, counts it,
+   and `resolve` refuses it ("nothing resolves ... look at it in the app");
+   a row with no `actions` field at all (an older server, or the hosted queue
+   before it lists them) gets its kind's actions from graphwatch's table,
+   which is checked against the shared spec (`testdata/dagspec`, copied by
+   `scripts/sync-dagspec.sh`). `null` reads as no field. `inbox --json` keeps
+   the difference: `"actions": []` is nothing now, no `actions` key is a kind
+   graphwatch does not know;
 2. every gate on the frontier (`GET /graphs/{id}/frontier`), answered with
    `decide` and the gate's options;
 3. every gate in the frontier's `held` list with reason `gate_held`: a gate
@@ -394,8 +400,8 @@ length. It is what the server says needs a person:
 4. any other `held` entry (`needs_review`, `over_cap`) with no open review
    item, shown as held with no action: answer it in the app.
 
-A review item of a kind graphwatch does not know, with no actions on its row,
-offers nothing ("answer this one in the app, or update graphwatch"): a
+A review item of a kind graphwatch does not know, with no actions field on its
+row, offers nothing ("answer this one in the app, or update graphwatch"): a
 guessed approve or reject would only be refused.
 
 **Ids.** `inbox`, `review` and the watch view's panel show an id as

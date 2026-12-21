@@ -429,7 +429,8 @@ func TestUnknownKindOffersNothing(t *testing.T) {
 	if _, eff := startAnswer(askState{}, e); !strings.Contains(eff.say, inAppNote) {
 		t.Errorf("say %q", eff.say)
 	}
-	// The row's own actions win over the table; an empty list falls back to it.
+	// The row's own actions win over the table; with no list at all the table
+	// answers (an empty list does not: actions_rule_test.go).
 	it.Kind = "rejections_exhausted"
 	if a := actionsFor(it); strings.Join(a, "|") != "retry|approve" {
 		t.Errorf("table %v", a)

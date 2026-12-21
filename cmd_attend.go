@@ -21,7 +21,7 @@ func init() {
 
 const attendUsage = "usage: graphwatch attend [--poll secs] <graph>"
 
-const attendHelp = `<n> <action> [note...]   answer review item n with any action its kind takes (shown beside it);
+const attendHelp = `<n> <action> [note...]   answer review item n with an action shown beside it (a row that lists none cannot be answered);
                         override needs a note; merge <id>, reply <text>, approve profile=<id> take a value
                         e.g. 2 rejudge | 3 keep | 3 merge <obs-id> | 4 dismiss | 5 retry | 6 reply <text>
 <n> continue <cap> [note...]            a step over its cap: 120 raises the turn cap, $10 the dollar cap, both with
@@ -188,14 +188,23 @@ func printAttendItem(w io.Writer, n int, e inboxEntry) {
 		fmt.Fprintf(w, "  %d  held  %s  %s  [%s]\n", n, clean(e.Node), clean(e.Why), inAppNote)
 		return
 	}
-	acts := strings.Join(e.Actions, "|")
-	if acts == "" {
-		acts = inAppNote
-	}
+	acts := reviewActionsNote(e)
 	fmt.Fprintf(w, "  %d  %s  %s  %s  %s  [%s]\n", n, clean(kindLabel(e)), clean(e.Node), e.Age, clean(e.Detail), clean(acts))
 	if e.Cap != "" {
 		fmt.Fprintf(w, "       %s\n", clean(e.Cap))
 	}
+}
+
+// reviewActionsNote is the bracketed part of a review row on screen: its
+// actions, or what stands there when it has none.
+func reviewActionsNote(e inboxEntry) string {
+	switch {
+	case len(e.Actions) > 0:
+		return strings.Join(e.Actions, "|")
+	case e.nothingResolves():
+		return nothingNote
+	}
+	return inAppNote
 }
 
 // attendLine runs one line of input and reports false when the person quit.
@@ -237,9 +246,15 @@ func attendLine(ctx context.Context, env *cliEnv, graphID, line string, current 
 	// Answers go through sendAnswer, which the watch view's answer flow calls
 	// too, so refusals read the same everywhere.
 	switch {
+	case item.nothingResolves():
+		// Known from the list on screen; sendAnswer would also refuse it, from
+		// a fresh read, but there is nothing to ask for.
+		fmt.Fprintf(env.errOut, "item %d: %s\n", n, nothingNote)
 	case item.Type == "review" && f[1] != "decide":
-		// Any word goes to the service, which answers invalid_action for a
-		// wrong one. merge takes the target id, reply takes the text.
+		// A row with no list sends any word to the service, which answers
+		// invalid_action for a wrong one; a row that lists its actions is
+		// refused by resolve for a word it leaves out. merge takes the target
+		// id, reply takes the text.
 		rest := f[2:]
 		a := answer{Graph: graphID, Item: *item, Action: f[1], Note: strings.Join(rest, " ")}
 		switch f[1] {
@@ -287,11 +302,7 @@ func attendLine(ctx context.Context, env *cliEnv, graphID, line string, current 
 		}
 		sendAnswer(ctx, env, answer{Graph: graphID, Item: *item, Action: f[2], Note: strings.Join(f[3:], " ")})
 	case item.Type == "review":
-		acts := strings.Join(item.Actions, "|")
-		if acts == "" {
-			acts = inAppNote
-		}
-		fmt.Fprintf(env.errOut, "item %d is a review item: %d <action> [note...] (%s)\n", n, n, clean(acts))
+		fmt.Fprintf(env.errOut, "item %d is a review item: %d <action> [note...] (%s)\n", n, n, clean(reviewActionsNote(*item)))
 	case item.Type == "held":
 		fmt.Fprintf(env.errOut, "item %d is held (%s) with no review item to answer: %s\n", n, clean(item.Why), inAppNote)
 	default:
