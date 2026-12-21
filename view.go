@@ -340,6 +340,19 @@ func (v *view) state(g *gnode) stepState {
 		Ready: func() bool { return v.ready(g) }})
 }
 
+// marked says whether g carries the held marker ⟨ ⟩ and the panel's HELD
+// line: it waits on a person or a verdict. It reads the class stepLook gives,
+// so the frontier's held entry (a gate held by its decision, a step over its
+// cap) marks as the statuses verifying and needs_review do, and the marker
+// agrees with the glyph, the word and the count. The caller holds v.mu.
+func (v *view) marked(g *gnode) bool {
+	switch v.state(g).Class {
+	case "held", "over_cap", "needs_review", "verifying":
+		return true
+	}
+	return false
+}
+
 func (v *view) ready(g *gnode) bool {
 	for _, p := range g.prereqs {
 		if q := v.node(p); q != nil && q.status != "done" && q.status != "cancelled" {

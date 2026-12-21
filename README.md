@@ -134,7 +134,10 @@ cells are written each frame.
   says so. The layered and mycelium views print `decide`, `held` and `over cap`
   beside the step's name.
 - The dispatcher's lease (key `dispatcher-lease`, type `ops`) is bookkeeping,
-  not a step: it is not drawn or listed. The header says who holds the plan,
+  not a step: it is not drawn or listed (`nodes` leaves it out of its table and
+  its `--json` whatever `--type` says, and `waterfall` drops its row and its
+  share of the title row's counts; `waterfall --json` prints the timeline as
+  the server sent it). The header says who holds the plan,
   `dispatcher: <host>` while the lease is live, else `no dispatcher`.
 - An **edge** points from a dependent to its prerequisite in the API; both viewers
   flip it so work flows downward and outward on screen.

@@ -272,18 +272,42 @@ func wfStatValue(st *graphStats, id, col string) string {
 	return map[string]string{"wait": wait, "run": run, "tokens": tok, "cost": cost, "model": model}[col]
 }
 
+// withoutLease is the timeline with the dispatcher's lease taken out: its row
+// is not a step, and the service's own counts (every live node, the lease
+// included) lose it too, so the title row never says more nodes than there
+// are rows. The seconds in the summary are the service's and are left as sent.
+func withoutLease(tl apiTimeline) apiTimeline {
+	steps := make([]apiTimelineNode, 0, len(tl.Nodes))
+	for _, n := range tl.Nodes {
+		if !isLease(n.Key, n.Type, nodeLeaseData{}) {
+			steps = append(steps, n)
+			continue
+		}
+		s := &tl.Summary
+		s.Nodes = max(s.Nodes-1, 0)
+		if n.EndedAt != nil {
+			s.Finished = max(s.Finished-1, 0)
+		}
+		if n.Live {
+			s.Live = max(s.Live-1, 0)
+		}
+		for _, seg := range n.Segments { // started: some segment is not just queued
+			if seg.Kind != "queued" {
+				s.Started = max(s.Started-1, 0)
+				break
+			}
+		}
+	}
+	tl.Nodes = steps
+	return tl
+}
+
 // renderWaterfall draws the timeline into w columns. It returns every row
 // (header first); the caller clips to its height and scrolls the node rows.
 // held is the frontier's held list by node id (nil when unread). The
 // dispatcher's lease, which the hosted service keeps as a node, is not a row.
 func renderWaterfall(tl apiTimeline, st *graphStats, held map[string]string, title string, w int, linear bool) [][]wfCell {
-	steps := make([]apiTimelineNode, 0, len(tl.Nodes))
-	for _, n := range tl.Nodes {
-		if !isLease(n.Key, n.Type, nodeLeaseData{}) {
-			steps = append(steps, n)
-		}
-	}
-	tl.Nodes = steps
+	tl = withoutLease(tl)
 	if w < 40 {
 		w = 40
 	}

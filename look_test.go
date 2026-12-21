@@ -95,8 +95,14 @@ func appendixBTimeline() map[string]any {
 	row := func(id, key, typ, status, ws string, blocked ...string) map[string]any {
 		return map[string]any{"node_id": id, "key": key, "type": typ, "status": status, "work_state": ws, "blocked_by": blocked}
 	}
+	leaseRow := row(fxLease, "dispatcher-lease", "ops", "done", "finished")
+	leaseRow["ended_at"] = "2026-12-21T10:00:05Z"
+	leaseRow["segments"] = []any{map[string]any{"kind": "work", "actor": "agent", "run_status": "succeeded", "seconds": 5}}
 	return map[string]any{"graph_id": fxGraph, "epoch": 1, "now": time.Now().UTC().Format(time.RFC3339),
-		"summary": map[string]any{"nodes": 8},
+		// The hosted service counts every live node, the lease included: 9
+		// nodes, of which prep and the lease have ended, the lease has a run of
+		// its own, and capped and work are live.
+		"summary": map[string]any{"nodes": 9, "started": 4, "finished": 2, "live": 2},
 		"nodes": []any{
 			row(fxPrep, "prep", "task", "done", "finished"),
 			row(fxHold, "hold_gate", "gate", "blocked", "not_yet_available"),
@@ -106,7 +112,7 @@ func appendixBTimeline() map[string]any {
 			row(fxShip, "ship_gate", "gate", "active", "looking_for_work"),
 			row(fxAfter, "after_hold", "task", "active", "not_yet_available", "hold_gate"),
 			row(fxLater, "later", "gate", "active", "not_yet_available", "work"),
-			row(fxLease, "dispatcher-lease", "ops", "done", "finished"),
+			leaseRow,
 		}}
 }
 
@@ -172,6 +178,11 @@ func TestAppendixBDrawsWhatTheServerSays(t *testing.T) {
 				if l := lineWith(wf, " "+key+" "); !strings.Contains(l, " "+word+" ") {
 					t.Errorf("waterfall: %s should read %q: %q", key, word, l)
 				}
+			}
+			// The title row counts the rows below it: the lease is out of the
+			// service's counts as it is out of the rows.
+			if l := lineWith(wf, "waterfall"); !strings.Contains(l, "waterfall  8 nodes  3 started  1 finished  2 live") {
+				t.Errorf("waterfall title row: %q", l)
 			}
 
 			// The watch view, from the same reads it makes: the nodes and edges,
@@ -335,5 +346,97 @@ func TestPlainHeaderKeepsWhatNeedsYou(t *testing.T) {
 	head := strings.Split(vtText(term), "\n")[1]
 	if !strings.Contains(head, "▲ 1 over cap") || !strings.Contains(head, "◫ 1 held") || strings.Contains(head, "◉ 0 failed") {
 		t.Errorf("plain header at 100 columns: %q", head)
+	}
+}
+
+// The marker ⟨ ⟩ and the panel's HELD line follow the same list as the glyph:
+// the gate held by its decision and the step over its cap are held, as the
+// step waiting on review is, and the gate ready to decide is not.
+func TestHeldMarkerFollowsTheHeldList(t *testing.T) {
+	f := newFakeAPI(t, appendixB("lite"))
+	c := newClient(f.URL, apiKey("test-key"))
+	ns, _ := c.nodes(context.Background(), fxGraph)
+	es, _ := c.edges(context.Background(), fxGraph)
+	read, err := collectInbox(context.Background(), c, fxGraph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := newView()
+	v.title = "fx"
+	v.apply(ns, es)
+	v.insp = newInspector()
+	draw := func() string {
+		term := newVT(120, 30)
+		term.write(v.frame(120, 30, 0.1))
+		return vtText(term)
+	}
+	// No held list read yet: the status alone marks the step waiting on review.
+	pic := draw()
+	if got := strings.Count(pic, "⟨"); got != 1 || !strings.Contains(pic, "⟨◈⟩") {
+		t.Errorf("before the held list: %d markers, want only the review step's:\n%s", got, pic)
+	}
+	v.setHeld(read.HeldBy)
+	pic = draw()
+	for _, glyph := range []string{"◈", "◫", "▲"} { // review, held by its decision, over cap
+		if !strings.Contains(pic, "⟨"+glyph+"⟩") {
+			t.Errorf("no marker round %s:\n%s", glyph, pic)
+		}
+	}
+	if got := strings.Count(pic, "⟨"); got != 3 { // not the gate to decide, the running step or the done one
+		t.Errorf("%d markers, want 3:\n%s", got, pic)
+	}
+	// The panel says HELD for the selected step that is on the list, though
+	// the node the panel fetched says only "blocked".
+	for key, id := range map[string]string{"hold_gate": fxHold, "capped": fxCapped, "ship_gate": fxShip} {
+		in := v.insp
+		in.mu.Lock()
+		in.sel, in.open = id, true
+		in.cache[id] = &inspEntry{st: inspState{Node: apiNodeFull{Key: key, Status: "active"}}, at: time.Now()}
+		in.mu.Unlock()
+		panel := draw()
+		if got := strings.Contains(panel, "HELD"); got != (key != "ship_gate") {
+			t.Errorf("%s: panel says HELD %v:\n%s", key, got, panel)
+		}
+	}
+}
+
+// The watch view hands the picture the held list from the needs-you read it
+// already makes, through the callback watchLoop installs: a step is drawn held
+// once that read has run, and not before.
+func TestWatchNeedsReadGivesThePictureTheHeldList(t *testing.T) {
+	f := newFakeAPI(t, appendixB("lite"))
+	c := newClient(f.URL, apiKey("test-key"))
+	ns, _ := c.nodes(context.Background(), fxGraph)
+	es, _ := c.edges(context.Background(), fxGraph)
+	v := newView()
+	v.title = "fx"
+	v.apply(ns, es)
+	if lk := v.state(v.nodes[fxHold]); lk.Class == "held" {
+		t.Fatalf("held before any read: %+v", lk)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	onRead := watchNeedsRead(v, nil)
+	got := make(chan struct{}, 1)
+	startNeeds(ctx, c, fxGraph, &needsYou{}, nil, nil, func(r inboxRead) {
+		onRead(r)
+		select {
+		case got <- struct{}{}:
+		default:
+		}
+	})
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the needs-you read never arrived")
+	}
+	v.mu.Lock()
+	lk, capped := v.state(v.nodes[fxHold]), v.state(v.nodes[fxCapped])
+	v.mu.Unlock()
+	if lk.Class != "held" || capped.Class != "over_cap" {
+		t.Errorf("after the read: hold_gate %+v, capped %+v", lk, capped)
+	}
+	if h := v.heldNow(); h[fxHold] != "gate_held" || h[fxCapped] != "over_cap" {
+		t.Errorf("the pane's held list: %v", h)
 	}
 }
