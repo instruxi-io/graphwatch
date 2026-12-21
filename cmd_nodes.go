@@ -85,6 +85,9 @@ func runNodes(ctx context.Context, env *cliEnv, args []string) int {
 		if (status != "" && n.Status != status) || (typ != "" && n.Type != typ) {
 			continue
 		}
+		if isLease(n.Key, n.Type, leaseData(n.Data)) { // the dispatcher's bookkeeping, not a step
+			continue
+		}
 		shown = append(shown, n)
 	}
 	if env.limit > 0 && len(shown) > env.limit {
@@ -106,7 +109,7 @@ func runNodes(ctx context.Context, env *cliEnv, args []string) int {
 		if t, ok := nodeData(n.Data)["tier"].(string); ok {
 			tier = t
 		}
-		rows[i] = []string{n.Key, n.Type, n.Status, n.WorkState, nodeDash(tier), nodeAccess(n), n.Title}
+		rows[i] = []string{n.Key, n.Type, n.Status, nodeDash(n.WorkState), nodeDash(tier), nodeAccess(n), n.Title}
 	}
 	env.table([]string{"KEY", "TYPE", "STATUS", "WORK_STATE", "TIER", "ACCESS", "TITLE"}, rows)
 	return exitOK

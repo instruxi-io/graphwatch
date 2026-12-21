@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"time"
 )
 
 func init() {
@@ -44,6 +45,7 @@ func runTree(ctx context.Context, env *cliEnv, args []string) int {
 		v.edgeT = g.DependencyEdgeType
 	}
 	v.apply(ns, es)
+	v.setHeld(heldOnce(ctx, env.client, id))
 	width := 0
 	fmt.Sscan(env.fs.Lookup("cols").Value.String(), &width)
 	if width <= 0 {
@@ -56,7 +58,7 @@ func runTree(ctx context.Context, env *cliEnv, args []string) int {
 	if err != nil { // the rails are still worth printing without the figures
 		fmt.Fprintln(env.errOut, "graphwatch: run time and tokens not loaded:", reportMsg(err))
 	}
-	for _, line := range wfLines(v.treeRows(st, g.Slug, width), env.useColor()) {
+	for _, line := range wfLines(v.treeRows(st, g.Slug, width, time.Now()), env.useColor()) {
 		fmt.Fprintln(env.out, line)
 	}
 	return exitOK

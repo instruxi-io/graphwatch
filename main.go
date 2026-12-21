@@ -247,14 +247,18 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	}
 	// The header's held and review counts come from the same read as the
 	// badge, so "needs you" and "held" cannot disagree with the panel.
-	var onRead func(inboxRead)
-	if ov != nil {
-		onRead = ov.needs
+	// The same read gives the picture the frontier's held list, so a held
+	// step is drawn held exactly when the panel lists it.
+	onRead := func(r inboxRead) {
+		v.setHeld(r.HeldBy)
+		if ov != nil {
+			ov.needs(r)
+		}
 	}
 	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring, onRead)
 	// The waterfall: w swaps the graph for the timeline. It reads only while open.
 	stats := &statsBox{}
-	wf := &waterfallPane{open: watchPane == "waterfall", stats: stats}
+	wf := &waterfallPane{open: watchPane == "waterfall", stats: stats, held: v.heldNow}
 	tr := &treePane{open: watchPane == "tree"}
 	statsPoke := startStats(ctx, c, *graphID, stats, func() bool { return wf.isOpen() || tr.isOpen() }, pace.subscribe())
 	wfPoke := startWaterfall(ctx, c, *graphID, wf, pace.subscribe())

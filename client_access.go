@@ -33,12 +33,14 @@ type apiEpochStats struct {
 }
 
 type apiEpoch struct {
-	Epoch       int           `json:"epoch"`
-	Current     bool          `json:"current"`
-	StartedAt   string        `json:"started_at"`
-	EndedAt     *string       `json:"ended_at"`
-	StartReason string        `json:"start_reason"`
-	Stats       apiEpochStats `json:"stats"`
+	Epoch       int     `json:"epoch"`
+	Current     bool    `json:"current"`
+	StartedAt   string  `json:"started_at"`
+	EndedAt     *string `json:"ended_at"`
+	StartReason string  `json:"start_reason"`
+	// Stats is nil for an epoch with no figures: both servers send null for
+	// the current one, by design.
+	Stats *apiEpochStats `json:"stats"`
 }
 
 // access reads GET /graphs/{id}/access; the raw payload is kept for --json.

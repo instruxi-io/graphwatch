@@ -193,7 +193,7 @@ func completedEpochs(es []apiEpoch, g apiGraph) int {
 			if g.Lifecycle == "terminal" && g.Idle {
 				n++
 			}
-		case e.Stats.Nodes > 0 && e.Stats.Done >= e.Stats.Nodes, byNum[e.Epoch+1].StartReason == "loop_completion":
+		case e.Stats != nil && e.Stats.Nodes > 0 && e.Stats.Done >= e.Stats.Nodes, byNum[e.Epoch+1].StartReason == "loop_completion":
 			n++
 		}
 	}

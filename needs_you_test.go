@@ -27,6 +27,7 @@ const (
 	fxWork     = "01a298f4-fee1-7000-8c4f-2e1d0c9b8a7f"
 	fxCapRun   = "01a298f5-04ac-7000-8bb9-a6d0c7aabe0f"
 	fxFlakyRun = "01a298f5-0380-7000-af4e-9b22b444b551"
+	fxLease    = "01a298f5-1a2b-7000-9c3d-4e5f60718293"
 )
 
 // appendixB returns the routes for the fixture shaped like one server's
@@ -72,6 +73,37 @@ func appendixB(shape string) map[string]any {
 	default:
 		panic(shape)
 	}
+	// The dispatcher's lease, listed like a node on both servers (WP0.4: it
+	// is never drawn as a step). Hosted rows carry work_state; Lite v0.1.18's
+	// do not.
+	lease := map[string]any{"id": fxLease, "key": "dispatcher-lease", "type": "ops", "status": "done", "title": "graph-dispatch lease",
+		"data": map[string]any{"dispatcher_lease": true, "dispatcher": map[string]any{"owner": "graph-dispatch", "host": "fixture-host",
+			"pid": 4242, "nonce": "abc", "until": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}}}
+	rows := []map[string]any{
+		{"id": fxPrep, "key": "prep", "type": "task", "status": "done", "work_state": "finished"},
+		shipGate, holdGate,
+		{"id": fxAfter, "key": "after_hold", "type": "task", "status": "active", "work_state": "not_yet_available"},
+		{"id": fxFlaky, "key": "flaky", "type": "task", "status": "needs_review", "work_state": "looking_for_arbitration"},
+		{"id": fxCapped, "key": "capped", "type": "task", "status": "running", "work_state": "claimed"},
+		{"id": fxLater, "key": "later", "type": "gate", "status": "active", "work_state": "not_yet_available"},
+		{"id": fxWork, "key": "work", "type": "task", "status": "running", "work_state": "claimed"},
+	}
+	if shape == "hosted" {
+		shipGate["work_state"], holdGate["work_state"], lease["work_state"] = "looking_for_work", "not_yet_available", "finished"
+	}
+	nodes := []any{}
+	for _, n := range append(rows, lease) {
+		if shape == "lite" {
+			c := map[string]any{}
+			for k, v := range n {
+				if k != "work_state" {
+					c[k] = v
+				}
+			}
+			n = c
+		}
+		nodes = append(nodes, n)
+	}
 	return map[string]any{
 		"/graphs/" + fxGraph:                      map[string]any{"id": fxGraph, "slug": "fx", "dependency_edge_type": "requires"},
 		"/graphs/" + fxGraph + "/review":          review,
@@ -79,15 +111,7 @@ func appendixB(shape string) map[string]any {
 		"/graphs/" + fxGraph + "/nodes/" + fxHold: holdGate,
 		"/graphs/" + fxGraph + "/summary": map[string]any{"by_work_state": map[string]any{
 			"claimed": 2, "finished": 1, "looking_for_arbitration": 1, "looking_for_validation": 0, "looking_for_work": 1, "not_yet_available": 3}},
-		"/graphs/" + fxGraph + "/nodes": []any{
-			map[string]any{"id": fxPrep, "key": "prep", "type": "task", "status": "done"},
-			shipGate, holdGate,
-			map[string]any{"id": fxAfter, "key": "after_hold", "type": "task", "status": "active"},
-			map[string]any{"id": fxFlaky, "key": "flaky", "type": "task", "status": "needs_review"},
-			map[string]any{"id": fxCapped, "key": "capped", "type": "task", "status": "running"},
-			map[string]any{"id": fxLater, "key": "later", "type": "gate", "status": "active"},
-			map[string]any{"id": fxWork, "key": "work", "type": "task", "status": "running"},
-		},
+		"/graphs/" + fxGraph + "/nodes": nodes,
 		"/graphs/" + fxGraph + "/edges": []any{
 			map[string]any{"from_node_id": fxShip, "to_node_id": fxPrep, "type": "requires"},
 			map[string]any{"from_node_id": fxAfter, "to_node_id": fxHold, "type": "requires"},

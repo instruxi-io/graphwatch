@@ -1,0 +1,77 @@
+=== layers ===
+ ◉ graphwatch  fx   dispatcher: fixture-host                                             connecting · seq 0 · 0 events  
+ ● 1 done   ◐ 1 running   ◎ 0 ready   ○ 2 waiting   ◉ 0 failed   ◈ 1 needs_review   ◇ 1 decide   ◫ 1 held   ▲ 1 over cap
+ ready/waiting worked out here (no work_state sent)                                                                     
+                                                                                 ⢀⠠⠤⠠⢄                   ⡠⠄⠤⠠⡀          
+              ●                      ◫                      ◈                    ⢔ ▲  ⡆                 ⢰ ◐  ⡢          
+            prep              hold_gate held              flaky             capped over cap             work⠠⠂          
+              ⠉⠈⠁⠁⠁⠁⠁⠉◇⠁             ⠈⠈⠈ ⠁⠈ ⠁⠈○                                                          ⡀⡠⠃            
+              ship_gate decide           after_hold                                             ⡀⢀ ⠄⠠ ⠂⠂⠁               
+                                                                                       ⡀⡀⠄⠐ ⠂⠁⠈                         
+                                                                                    ⠠⠒⠁                                 
+                                                                                    ○                                   
+                                                                                  later                                 
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+=== mycelium ===
+ ◉ graphwatch  fx   dispatcher: fixture-host                                             connecting · seq 0 · 0 events  
+ ● 1 done   ◐ 1 running   ◎ 0 ready   ○ 2 waiting   ◉ 0 failed   ◈ 1 needs_review   ◇ 1 decide   ◫ 1 held   ▲ 1 over cap
+ ready/waiting worked out here (no work_state sent)                                                                     
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                      ⡠⠤⠂⠒⡄                                             
+                                                               ∙     ⡠⠃ ⣀⠖⠋⠉                                            
+                                                       ⠘⡄ ⣠  later⢀⠔⡫⠊⠉⢉⠤⠊⠉                                             
+                                                     ⠉⠦ ⠁⠐⠁⢀⡆ ◐⠱⡤⠰⠩⠜ ⣀⠤⠧⣀        ◇                                      
+                                                      ⠠ ▲ ⠬⢍⠩ ⢈⠱⡁● ⠜⠫⢄⡀  ⠉ship_g… decide                                
+                                                    over cap  ◫⠎ ⡠⡄⠘⢤ ⠈⠓⠒⢉⠁  ⠈⠁                                         
+                                                         ⠁  held ⠓⡕⢆ ⠑⠦⠔⠉∙                                              
+                                                             ⠘⠄   ⠘⡎after_hold                                          
+                                                                  ⢀⢇⠇                                                   
+                                                                  ⡸⢈⡆                                                   
+                                                                  ⢸⡎                                                    
+                                                                  ⠇⠣⡀                                                   
+                                                                    ⠉⢦                                                  
+                                                                      ⠉⠒                                                
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+=== tree ===
+fx  tree  8 nodes  1 done  2 steps  dispatcher: fixture-host  · ready/waiting worked out here (no work_state sent)
+run time and tokens: not loaded
+● done  ◐ running  ◎ ready  ○ waiting  ◉ failed  ◈ review  ◇ decide  ◫ held  ▲ over cap   a line down from a node runs t
+       node          state
+       step 1 · 1/5 done
+●      prep          done
+│ ◫    hold_gate     held
+│ │ ◈  flaky         review
+│ │ ▲  capped        over cap
+│ │ ◐  work          running
+│ │ │  step 2 · 0/3 done
+◇ │ │  ship_gate     decide
+  ○ │  after_hold    waiting
+    ○  later         waiting

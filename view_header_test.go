@@ -146,9 +146,9 @@ func TestHeaderShowsLoopProgress(t *testing.T) {
 
 func TestCompletedEpochs(t *testing.T) {
 	es := []apiEpoch{
-		{Epoch: 1, StartReason: "created", Stats: apiEpochStats{Nodes: 21, Done: 21}},
-		{Epoch: 2, StartReason: "loop_completion", Stats: apiEpochStats{Nodes: 21, Done: 20}}, // the loop reset it: epoch 1 completed
-		{Epoch: 3, StartReason: "manual", Stats: apiEpochStats{Nodes: 21, Done: 1}},           // a manual reset: epoch 2 did not complete
+		{Epoch: 1, StartReason: "created", Stats: &apiEpochStats{Nodes: 21, Done: 21}},
+		{Epoch: 2, StartReason: "loop_completion", Stats: &apiEpochStats{Nodes: 21, Done: 20}}, // the loop reset it: epoch 1 completed
+		{Epoch: 3, StartReason: "manual", Stats: &apiEpochStats{Nodes: 21, Done: 1}},           // a manual reset: epoch 2 did not complete
 		{Epoch: 4, StartReason: "loop_completion", Current: true},
 	}
 	// 1 completed (all done); 2 ran (its successor was a manual reset, 20 of 21 done) = not; 3 completed by the loop

@@ -165,7 +165,7 @@ func condense(nodes map[string]*gnode, least int, open map[string]bool) condense
 		if _, ok := cd.groupOf[id]; ok {
 			continue
 		}
-		cd.nodes[id] = &gnode{id: id, key: g.key, status: g.status, created: g.created,
+		cd.nodes[id] = &gnode{id: id, key: g.key, status: g.status, typ: g.typ, work: g.work, created: g.created,
 			prereqs: remap(id, g.prereqs), children: remap(id, g.children)}
 	}
 	for gid, ms := range groups {

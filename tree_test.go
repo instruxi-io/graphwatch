@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func treePlan() ([]apiNode, []apiEdge) {
@@ -19,7 +20,7 @@ func treeText(t *testing.T, ns []apiNode, es []apiEdge, w int) []string {
 	t.Helper()
 	v := newView()
 	v.apply(ns, es)
-	return wfLines(v.treeRows(nil, "plan", w), false)
+	return wfLines(v.treeRows(nil, "plan", w, time.Now()), false)
 }
 
 // The whole drawing for a plan with a fork, a merge across a passing rail and
@@ -62,7 +63,7 @@ func TestTreeHeaderAndReady(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if empty := strings.Join(wfLines(renderTree(nil, func(*gnode) bool { return false }, nil, "t", 80), false), "\n"); !strings.Contains(empty, "no nodes yet") {
+	if empty := strings.Join(wfLines(renderTree(nil, func(*gnode) stepState { return stepState{} }, nil, treeHead{title: "t"}, 80), false), "\n"); !strings.Contains(empty, "no nodes yet") {
 		t.Fatalf("empty graph: %s", empty)
 	}
 }

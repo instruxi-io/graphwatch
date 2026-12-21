@@ -198,22 +198,13 @@ func wfSegLook(s apiTimelineSegment) (rune, rgb) {
 	return '█', wfAgent
 }
 
-func wfStateLook(n apiTimelineNode) (string, rgb) {
-	st := n.WorkState
-	if st == "" {
-		st = n.Status
-	}
-	switch {
-	case n.NeedsPerson:
-		return st, wfWait
-	case n.Status == "failed":
-		return st, wfFailed
-	case n.Status == "done":
-		return st, wfAgent
-	case n.Live:
-		return st, wfCrit
-	}
-	return st, wfDim
+// wfStateLook is a row's state word and colour: stepLook over the row's own
+// status and work_state and the frontier's held list (held, nil when unread).
+// With no work_state, a row nothing blocks counts as ready.
+func wfStateLook(n apiTimelineNode, held map[string]string) (string, rgb) {
+	lk := stepLook(stepFacts{Type: n.Type, Status: n.Status, WorkState: n.WorkState, HeldWhy: held[n.NodeID],
+		Ready: func() bool { return len(n.BlockedBy) == 0 }})
+	return lk.Word, lk.Col
 }
 
 func wfPut(row []wfCell, x int, s string, col rgb, bold bool) int {
@@ -283,7 +274,16 @@ func wfStatValue(st *graphStats, id, col string) string {
 
 // renderWaterfall draws the timeline into w columns. It returns every row
 // (header first); the caller clips to its height and scrolls the node rows.
-func renderWaterfall(tl apiTimeline, st *graphStats, title string, w int, linear bool) [][]wfCell {
+// held is the frontier's held list by node id (nil when unread). The
+// dispatcher's lease, which the hosted service keeps as a node, is not a row.
+func renderWaterfall(tl apiTimeline, st *graphStats, held map[string]string, title string, w int, linear bool) [][]wfCell {
+	steps := make([]apiTimelineNode, 0, len(tl.Nodes))
+	for _, n := range tl.Nodes {
+		if !isLease(n.Key, n.Type, nodeLeaseData{}) {
+			steps = append(steps, n)
+		}
+	}
+	tl.Nodes = steps
 	if w < 40 {
 		w = 40
 	}
@@ -385,7 +385,7 @@ func renderWaterfall(tl apiTimeline, st *graphStats, title string, w int, linear
 		}
 		row[0] = wfCell{mark, wfCrit, false}
 		wfPut(row, 2, wfClip(clean(n.Key), keyW), keyCol, n.Live)
-		state, stateCol := wfStateLook(n)
+		state, stateCol := wfStateLook(n, held)
 		wfPut(row, 2+keyW+1, wfClip(clean(state), stateW), stateCol, false)
 		for g := range gaps {
 			row[bar0+g] = wfCell{'┊', wfDim, false}

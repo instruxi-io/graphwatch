@@ -30,14 +30,19 @@ const waterfallUsage = "usage: graphwatch waterfall [--json] [--follow] [--linea
 // waterfallPane is the waterfall as a live view: the last timeline read, the
 // scroll, and whether it is showing. The watch view and --follow share it.
 type waterfallPane struct {
-	mu     sync.Mutex
-	open   bool
-	have   bool
-	tl     apiTimeline
-	stats  *statsBox // run time and tokens per node; nil draws without them
-	err    string
-	scroll int
-	linear bool
+	mu    sync.Mutex
+	open  bool
+	have  bool
+	tl    apiTimeline
+	stats *statsBox // run time and tokens per node; nil draws without them
+	// held is the frontier's held list by node id: the watch view hands its
+	// own; --follow sets readHeld and the pane reads it with the timeline.
+	held     func() map[string]string
+	readHeld bool
+	heldMap  map[string]string
+	err      string
+	scroll   int
+	linear   bool
 }
 
 func (p *waterfallPane) isOpen() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.open }
@@ -104,7 +109,11 @@ func (p *waterfallPane) frame(title string, w, h int, keys string) string {
 		}
 		return wfFrame([][]wfCell{row}, w, h, footer)
 	}
-	rows, scroll := wfWindow(renderWaterfall(p.tl, p.stats.get(), title, w, p.linear), h-1, p.scroll)
+	held := p.heldMap
+	if p.held != nil {
+		held = p.held()
+	}
+	rows, scroll := wfWindow(renderWaterfall(p.tl, p.stats.get(), held, title, w, p.linear), h-1, p.scroll)
 	p.scroll = scroll
 	return wfFrame(rows, w, h, footer)
 }
@@ -127,6 +136,12 @@ func startWaterfall(ctx context.Context, c *client, graphID string, p *waterfall
 					return
 				}
 				p.set(tl, err)
+				if p.readHeld {
+					held := heldOnce(ctx, c, graphID)
+					p.mu.Lock()
+					p.heldMap = held
+					p.mu.Unlock()
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -234,7 +249,8 @@ func runWaterfall(ctx context.Context, env *cliEnv, args []string) int {
 	if err != nil { // the bars are still worth printing without the figures
 		fmt.Fprintln(env.errOut, "graphwatch: run time and tokens not loaded:", reportMsg(err))
 	}
-	for _, line := range wfLines(renderWaterfall(tl, st, args[0], width, linear), env.useColor()) {
+	held := heldOnce(ctx, env.client, id)
+	for _, line := range wfLines(renderWaterfall(tl, st, held, args[0], width, linear), env.useColor()) {
 		fmt.Fprintln(env.out, line)
 	}
 	return exitOK
@@ -247,7 +263,7 @@ const waterfallKeys = "arrows/jk scroll · l linear axis · q quit"
 func followWaterfall(ctx context.Context, c *client, graphID, title string, linear bool, every time.Duration) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := &waterfallPane{open: true, linear: linear, stats: &statsBox{}}
+	p := &waterfallPane{open: true, linear: linear, stats: &statsBox{}, readHeld: true}
 	tick := make(chan struct{}, 1)
 	statTick := make(chan struct{}, 1)
 	go func() {

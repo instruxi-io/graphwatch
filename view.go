@@ -109,6 +109,13 @@ type view struct {
 	lastGap   int
 	cam       camera // pan and zoom; the zero value is the automatic layout
 	clipped   bool   // this frame's layout overflows its band
+	// held is the frontier's held list by node id (the reason), from the
+	// needs-you read; nil until one is read or when the server sends none.
+	held map[string]string
+	// lease is the dispatcher's lease as last read (look.go); hasLease says
+	// whether the plan has one at all.
+	lease    *leaseHolder
+	hasLease bool
 }
 
 func newView() *view {
@@ -131,8 +138,13 @@ func (v *view) apply(ns []apiNode, es []apiEdge) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	next := make(map[string]*gnode, len(ns))
+	v.lease, v.hasLease = nil, false
 	for _, n := range ns {
-		g := &gnode{id: n.ID, key: n.Key, status: n.Status}
+		if isLease(n.Key, n.Type, n.Data) { // bookkeeping, not a step: the header names its holder
+			v.lease, v.hasLease = n.Data.Dispatcher, true
+			continue
+		}
+		g := &gnode{id: n.ID, key: n.Key, status: n.Status, typ: n.Type, work: n.WorkState}
 		if old, ok := v.nodes[n.ID]; ok {
 			g.created = old.created
 		} else {
@@ -307,6 +319,27 @@ func (v *view) say(text string, col rgb) {
 	}
 }
 
+// setHeld records the frontier's held list (node id to reason); nil when the
+// server sent none, so nothing is drawn as held.
+func (v *view) setHeld(held map[string]string) {
+	v.mu.Lock()
+	v.held = held
+	v.mu.Unlock()
+}
+
+// heldNow is the held list as last read, for the waterfall pane.
+func (v *view) heldNow() map[string]string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.held
+}
+
+// state is how g is drawn: stepLook over what the server said about it.
+func (v *view) state(g *gnode) stepState {
+	return stepLook(stepFacts{Type: g.typ, Status: g.status, WorkState: g.work, HeldWhy: v.held[g.id],
+		Ready: func() bool { return v.ready(g) }})
+}
+
 func (v *view) ready(g *gnode) bool {
 	for _, p := range g.prereqs {
 		if q := v.node(p); q != nil && q.status != "done" && q.status != "cancelled" {
@@ -317,14 +350,16 @@ func (v *view) ready(g *gnode) bool {
 }
 
 // look is a node's glyph and colour: the shading of the dot IS the state.
+// What the state is comes from stepLook; this adds the heat and the spinner.
 func (v *view) look(g *gnode, vn *viewNode, now float64) (string, rgb, bool) {
 	h := vn.heat
 	if g.members > 0 { // a condensed group of finished work: enter opens it
 		return "◆", rgb{64, 196, 160}.mix(thermal(0.75+0.25*h), h*0.85), true
 	}
-	switch g.status {
+	st := v.state(g)
+	switch st.Class {
 	case "done":
-		return "●", rgb{64, 196, 160}.mix(thermal(0.75+0.25*h), h*0.85), h > 0.5
+		return st.Glyph, st.Col.mix(thermal(0.75+0.25*h), h*0.85), h > 0.5
 	case "running":
 		// One step a second, every spinner on the same beat, so a plan with
 		// many running nodes repaints once a second rather than on as many
@@ -336,20 +371,35 @@ func (v *view) look(g *gnode, vn *viewNode, now float64) (string, rgb, bool) {
 		spin := []string{"◐", "◓", "◑", "◒"}[int(now*rate+phase)%4]
 		return spin, thermal(0.58 + 0.42*h), true
 	case "failed":
-		return "◉", rgb{235, 64, 52}.mix(rgb{255, 230, 200}, h*0.6), true
-	case "cancelled":
-		return "⊘", rgb{90, 92, 104}, false
-	case "needs_review":
-		// Held for a person: static (not animated), so it never repaints.
-		return "◈", rgb{250, 190, 60}, false
+		return st.Glyph, st.Col.mix(rgb{255, 230, 200}, h*0.6), true
+	case "ready":
+		return st.Glyph, st.Col.mix(thermal(0.9), h*0.6), false
+	case "waiting":
+		if v.mycelium {
+			return "∙", rgb{78, 84, 104}.mix(thermal(0.8), h*0.7), false // a faint spore
+		}
+		return st.Glyph, st.Col.mix(thermal(0.8), h*0.7), false
 	}
-	if v.ready(g) {
-		return "◎", rgb{200, 206, 222}.mix(thermal(0.9), h*0.6), false
+	// Held for a person, or between hands (review, decide, held, over cap,
+	// verifying, cancelled): static (not animated), so it never repaints.
+	return st.Glyph, st.Col, needsWord(st)
+}
+
+// label is the name drawn under a step: its key, and for a step a person acts
+// on the word that says so (decide, held, over cap), kept when space is short.
+func label(key string, st stepState, room int) string {
+	if !needsWord(st) {
+		return key
 	}
-	if v.mycelium {
-		return "∙", rgb{78, 84, 104}.mix(thermal(0.8), h*0.7), false // a faint spore
+	word := " " + st.Word
+	k := []rune(key)
+	if keep := room - len([]rune(word)); keep < len(k) {
+		if keep < 1 {
+			return st.Word
+		}
+		k = append(k[:max(keep-1, 0)], '…')
 	}
-	return "○", rgb{92, 98, 118}.mix(thermal(0.8), h*0.7), false
+	return string(k) + word
 }
 
 // edgeLook colours an edge by what it is carrying.
@@ -403,7 +453,7 @@ func (v *view) frame(w, h int, dt float64) string {
 		for d, row := range rows {
 			busy := false
 			for _, id := range row {
-				if s := v.shown[id].status; s == "running" || (s != "done" && s != "cancelled" && v.ready(v.shown[id])) {
+				if c := v.state(v.shown[id]).Class; c == "running" || c == "ready" || c == "decide" {
 					busy = true
 				}
 			}
@@ -593,6 +643,9 @@ func (v *view) frame(w, h int, dt float64) string {
 		}
 	}
 	counts := map[string]int{}
+	// A step a person acts on is labelled after the rest, so a neighbour's dot
+	// or name never covers its word (decide, held, over cap).
+	var urgent []func()
 	for _, id := range ids {
 		g := v.shown[id]
 		vn := v.vis[id]
@@ -600,21 +653,34 @@ func (v *view) frame(w, h int, dt float64) string {
 		cx, cy := int(vn.x+0.5), int(vn.y+0.5)
 		c.put(cx, cy, glyph, col, bold)
 		labelCol := rgb{120, 126, 146}.mix(col, 0.35+0.5*vn.heat)
-		if (!v.mycelium || pl.slot[id] >= 4) && (v.mycelium || pl.rowGap >= 2) { // too cramped: the glyph alone
-			c.putCentered(cx, cy+1, g.key, min(pl.slot[id], 18), labelCol, vn.heat > 0.6)
+		var st stepState
+		if g.members == 0 {
+			st = v.state(g)
+		}
+		switch {
+		case (!v.mycelium || pl.slot[id] >= 4) && (v.mycelium || pl.rowGap >= 2):
+			room := min(pl.slot[id], 18)
+			draw := func() { c.putCentered(cx, cy+1, label(g.key, st, room), room, labelCol, vn.heat > 0.6) }
+			if needsWord(st) {
+				urgent = append(urgent, draw)
+			} else {
+				draw()
+			}
+		case needsWord(st) && (v.mycelium || pl.rowGap >= 2):
+			// Too cramped for names, but a step a person acts on still says
+			// so: its word alone.
+			urgent = append(urgent, func() { c.putCentered(cx, cy+1, st.Word, len(st.Word), labelCol, true) })
 		}
 	}
+	for _, draw := range urgent {
+		draw()
+	}
 	// Counted over the real nodes: a condensed group is many done nodes.
+	derived := false
 	for _, g := range v.nodes {
-		state := g.status
-		if state != "done" && state != "running" && state != "failed" && state != "cancelled" && state != "needs_review" {
-			if v.ready(g) {
-				state = "ready"
-			} else {
-				state = "waiting"
-			}
-		}
-		counts[state]++
+		st := v.state(g)
+		counts[st.Class]++
+		derived = derived || st.Derived
 	}
 
 	if v.clipped {
@@ -631,7 +697,8 @@ func (v *view) frame(w, h int, dt float64) string {
 		linkCol = rgb{250, 190, 60}
 	}
 	right := fmt.Sprintf("%s · seq %d · %d events", v.link, v.seq, v.events)
-	c.put(w-len([]rune(right))-2, 0, right, linkCol, false)
+	rightX := w - len([]rune(right)) - 2
+	c.put(rightX, 0, right, linkCol, false)
 	if v.ask != nil {
 		if items, ok := v.ask.needs.snapshot(); ok {
 			badge := fmt.Sprintf("needs you: %d", len(items))
@@ -639,8 +706,15 @@ func (v *view) frame(w, h int, dt float64) string {
 			if len(items) > 0 {
 				col = rgb{250, 190, 60}
 			}
-			c.put(w-len([]rune(right))-len([]rune(badge))-5, 0, badge, col, len(items) > 0)
+			rightX -= len([]rune(badge)) + 3
+			c.put(rightX, 0, badge, col, len(items) > 0)
 		}
+	}
+	// Who serves the plan, from the dispatcher's lease: between the title and
+	// the right-hand side, cut short rather than drawn over them.
+	if v.loaded || len(v.nodes) > 0 {
+		dx := 15 + len([]rune(v.title)) + 3
+		c.put(dx, 0, wfClip(dispatcherText(v.lease, wall), rightX-dx-2), dim, false)
 	}
 	x := 1
 	plain := v.ov == nil
@@ -648,19 +722,42 @@ func (v *view) frame(w, h int, dt float64) string {
 		line := headerLine(v.ov.snapshot(), w-2)
 		c.put(1, 1, line, rgb{200, 206, 222}, false)
 	}
-	for _, s := range []struct {
-		k, g string
-		col  rgb
-	}{
-		{"done", "●", rgb{64, 196, 160}}, {"running", "◐", thermal(0.8)}, {"ready", "◎", rgb{200, 206, 222}},
-		{"waiting", "○", rgb{120, 126, 146}}, {"failed", "◉", rgb{235, 64, 52}}, {"needs_review", "◈", rgb{250, 190, 60}},
-	} {
-		if !plain {
-			break
+	if plain {
+		type part struct {
+			text string
+			col  rgb
+			zero bool
 		}
-		label := fmt.Sprintf("%s %d %s", s.g, counts[s.k], s.k)
-		c.put(x, 1, label, s.col, false)
-		x += len([]rune(label)) + 3
+		var parts []part
+		width := 0
+		for _, s := range stateLegend {
+			if !s.always && counts[s.Class] == 0 {
+				continue
+			}
+			col := s.Col
+			switch s.Class {
+			case "running":
+				col = thermal(0.8)
+			case "waiting":
+				col = rgb{120, 126, 146}
+			}
+			p := part{fmt.Sprintf("%s %d %s", s.Glyph, counts[s.Class], s.Label), col, counts[s.Class] == 0}
+			parts = append(parts, p)
+			width += len([]rune(p.text)) + 3
+		}
+		// Too wide for the screen: the zeros go first, so a step a person
+		// acts on is never the count that is cut off.
+		dropZeros := 1+width-3 > w
+		for _, p := range parts {
+			if dropZeros && p.zero {
+				continue
+			}
+			c.put(x, 1, p.text, p.col, false)
+			x += len([]rune(p.text)) + 3
+		}
+	}
+	if derived {
+		c.put(1, 2, derivedNote, dim, false)
 	}
 	if !v.finale.IsZero() {
 		c.putCentered(w/2, 2, "✦ plan complete ✦", w, thermal(0.9+0.1*math.Sin(now*6)), true)

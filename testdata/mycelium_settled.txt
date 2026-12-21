@@ -1,4 +1,4 @@
- ◉ graphwatch  demo                                                  connecting · seq 0 · 0 events  
+ ◉ graphwatch  demo   no dispatcher                                  connecting · seq 0 · 0 events  
  ● 17 done   ◐ 0 running   ◎ 0 ready   ○ 0 waiting   ◉ 0 failed   ◈ 0 needs_review                  
                                                                                                     
                 ⢠       ⠈⡆     ⢆          ⢸                                                         
