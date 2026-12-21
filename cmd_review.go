@@ -26,13 +26,6 @@ func isOpenReview(state string) bool {
 	return true
 }
 
-func reviewShortID(s string) string {
-	if len(s) > 8 {
-		return s[:8]
-	}
-	return s
-}
-
 func age(t time.Time) string {
 	if t.IsZero() {
 		return "-"
@@ -106,9 +99,18 @@ func runReview(ctx context.Context, env *cliEnv, args []string) int {
 		}
 		return exitOK
 	}
+	// Each id column reads as the shortest prefix unique among its rows (ids.go);
+	// the item's own column has the kind in its next column, so drops it.
+	var itemIDs, nodeIDs, runIDs []string
+	idRows := make([]idRow, len(shown))
+	for i, it := range shown {
+		idRows[i] = idRow{id: it.ID, kind: it.Kind}
+		nodeIDs, runIDs = append(nodeIDs, it.NodeID), append(runIDs, it.RunID)
+	}
+	itemIDs, nodeIDs, runIDs = tableIDs(idRows), shortestPrefixes(nodeIDs, minIDLen), shortestPrefixes(runIDs, minIDLen)
 	rows := make([][]string, len(shown))
 	for i, it := range shown {
-		rows[i] = []string{reviewShortID(it.ID), it.Kind, reviewShortID(it.NodeID), reviewShortID(it.RunID), it.State, age(it.CreatedAt), it.Reason}
+		rows[i] = []string{clean(itemIDs[i]), clean(it.Kind), clean(nodeIDs[i]), clean(runIDs[i]), clean(it.State), age(it.CreatedAt), clean(it.Reason)}
 	}
 	env.table([]string{"ITEM", "KIND", "NODE", "RUN", "STATE", "AGE", "REASON"}, rows)
 	return printGatesAwaiting(ctx, env, pos[0])
@@ -201,19 +203,9 @@ func runReviewShow(ctx context.Context, env *cliEnv, args []string) int {
 	if err != nil {
 		return reportError(env.errOut, err)
 	}
-	var found *apiReviewItem
-	for i := range items {
-		if items[i].ID == want || (len(want) >= 4 && strings.HasPrefix(items[i].ID, want)) {
-			if found != nil {
-				fmt.Fprintf(env.errOut, "graphwatch: item prefix %q is ambiguous\n", want)
-				return exitUsage
-			}
-			found = &items[i]
-		}
-	}
+	found, code := pickReviewItem(env.errOut, items, graphID, want)
 	if found == nil {
-		fmt.Fprintf(env.errOut, "graphwatch: no review item %q in graph %s\n", want, graphID)
-		return exitRuntime
+		return code
 	}
 	nodes, err := env.client.nodes(ctx, graphID)
 	if err != nil {
@@ -246,7 +238,11 @@ func runReviewShow(ctx context.Context, env *cliEnv, args []string) int {
 	fmt.Fprintf(w, "item:   %s\nkind:   %s\nstate:  %s\nage:    %s\n", found.ID, found.Kind, found.State, age(found.CreatedAt))
 	fmt.Fprintf(w, "node:   %s\n", labelled(found.NodeID, keys))
 	fmt.Fprintf(w, "run:    %s\n", found.RunID)
-	fmt.Fprintf(w, "reason: %s\n\n", clean(found.Reason))
+	fmt.Fprintf(w, "reason: %s\n", clean(found.Reason))
+	if c := capSummary(*found); c != "" {
+		fmt.Fprintf(w, "limit:  %s\n", clean(c))
+	}
+	fmt.Fprintln(w)
 	fmt.Fprintf(w, "dependents (unblocked when this item is resolved): %d\n", len(deps))
 	printDependents(w, deps, keys)
 	return exitOK

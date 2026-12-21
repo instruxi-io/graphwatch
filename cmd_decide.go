@@ -63,8 +63,21 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 	}
 	node := findNode(nodes, ref)
 	if node == nil {
-		fmt.Fprintf(env.errOut, "graphwatch: no node %q in graph %s\n", ref, graphID)
-		return exitRuntime
+		// The id inbox shows is the shortest prefix unique among its rows, so
+		// a gate is also found by the start of its id.
+		switch m := gatesByPrefix(nodes, ref); len(m) {
+		case 0:
+			fmt.Fprintf(env.errOut, "graphwatch: no node %q in graph %s\n", ref, graphID)
+			return exitRuntime
+		case 1:
+			node = &m[0]
+		default:
+			fmt.Fprintf(env.errOut, "graphwatch: gate prefix %q is ambiguous; it fits %d gates:\n", ref, len(m))
+			for _, g := range m {
+				fmt.Fprintf(env.errOut, "  %s  %s\n", clean(g.ID), clean(g.Key))
+			}
+			return exitUsage
+		}
 	}
 	resp, err := env.client.decideGate(ctx, graphID, node.ID, decideRequest{Decision: decision, Note: *note, FollowUps: follow})
 	if err != nil {
@@ -99,6 +112,21 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 		fmt.Fprintf(env.out, "  %s  %s\n", clean(f.Key), clean(f.Title))
 	}
 	return exitOK
+}
+
+// gatesByPrefix are the gates whose id starts with ref (at least minMatchLen
+// characters).
+func gatesByPrefix(nodes []apiNodeFull, ref string) []apiNodeFull {
+	if len(ref) < minMatchLen {
+		return nil
+	}
+	var out []apiNodeFull
+	for _, n := range nodes {
+		if n.Type == "gate" && strings.HasPrefix(n.ID, ref) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // findNode matches a key or an id exactly.

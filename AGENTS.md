@@ -67,6 +67,22 @@ and say so in the commit.
    The kind table (`kindActions`) is checked against `testdata/dagspec`, a
    copy of enforcer-dag's `spec/statuses.json`; refresh it with
    `scripts/sync-dagspec.sh <enforcer-dag checkout> [commit]`, never by hand.
+   **Answering needs the value the server wants** (`review_answers.go`):
+   `continue` on a `node_over_cap` item needs `--max-turns` and/or `--max-usd`,
+   on Lite's `graph_over_budget` a `--token-budget`; `resolve` refuses it
+   without, in the server's own sentence (copied from a running Lite core and
+   from the hosted source, never reworded, and never written without the figure
+   it carries), and `attend` and the watch view ask for it after showing the
+   row's current cap and usage. `approve` on `route_undecided` (hosted only)
+   asks for the profile. A flag that does not belong to the action is a usage
+   error.
+   **Ids in tables are usable ids** (`ids.go`): the shortest prefix that is
+   unique among the rows shown, never under 8 characters, with Lite's `<kind>:`
+   left off while the kind has its own column. `resolve`, `review show` and
+   `decide` take it back (an exact id first, else a prefix of 4 or more
+   characters, open items before resolved ones; an ambiguous prefix lists the
+   candidates whole and sends nothing). Any new table that prints an id the
+   person is meant to paste goes through `tableIDs`.
 4. **Watch mode writes only when a person answers: an explicit keystroke and a
    y/N confirm, through the same calls as attend. `--read-only` makes it write
    nothing.** (graphwatch's watch view: `a`, then `y`, through `sendAnswer`.)

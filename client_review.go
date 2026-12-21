@@ -25,11 +25,12 @@ type apiReviewItem struct {
 	Title   string   `json:"title"`
 	Actions []string `json:"actions"`
 	// OverCap is set on a node_over_cap item; its reason is the detail a
-	// hosted row, which has no reason of its own, is shown with.
-	OverCap *struct {
-		Reason string `json:"reason"`
-	} `json:"over_cap"`
-	Raw json.RawMessage `json:"-"`
+	// hosted row, which has no reason of its own, is shown with, and its caps
+	// and usage are what a person sees before raising the cap. OverBudget is
+	// Graph Watch Lite's, on a graph_over_budget item.
+	OverCap    *apiOverCap     `json:"over_cap"`
+	OverBudget *apiOverBudget  `json:"over_budget"`
+	Raw        json.RawMessage `json:"-"`
 }
 
 // open is the one test for an open review item, used by every view: the
@@ -62,6 +63,12 @@ type resolveRequest struct {
 	Into      string `json:"into,omitempty"`
 	Text      string `json:"text,omitempty"`
 	ProfileID string `json:"profile_id,omitempty"`
+	// MaxTurns and MaxUSD are the raised cap a continue on a node_over_cap
+	// item needs (one at least); TokenBudget is the raised budget a continue
+	// on a graph_over_budget item needs (Graph Watch Lite's own).
+	MaxTurns    *int64   `json:"max_turns,omitempty"`
+	MaxUSD      *float64 `json:"max_usd,omitempty"`
+	TokenBudget *int64   `json:"token_budget,omitempty"`
 }
 
 // resolveResponse is the service's record of the resolution.

@@ -172,16 +172,50 @@ func choicesFor(e inboxEntry) []string {
 }
 
 // textPrompt names what the text step asks for, and whether it may be empty.
-func textPrompt(action string) (string, bool) {
-	switch action {
-	case "merge":
+func textPrompt(e inboxEntry, action string) (string, bool) {
+	switch {
+	case action == "merge":
 		return "observation id to merge into", false
-	case "reply":
+	case action == "reply":
 		return "reply text", false
-	case "override":
+	case action == "override":
 		return "note (required)", false
+	case action == "continue" && e.Item == kindOverCap:
+		return "raised cap (required)", false
+	case action == "continue" && e.Item == kindOverBudget:
+		return "new token budget (required)", false
+	case action == "approve" && e.Item == kindRouteUndecided:
+		return "profile id (required)", false
 	}
 	return "note (optional, enter to skip)", true
+}
+
+// textHint is what to type there, when it is not plain: the line under the
+// prompt.
+func textHint(e inboxEntry, action string) string {
+	switch {
+	case action == "continue" && (e.Item == kindOverCap || e.Item == kindOverBudget):
+		return raisePrompt(e.Item)
+	case action == "approve" && e.Item == kindRouteUndecided:
+		return "the profile the node is routed to, then a note if you like"
+	}
+	return ""
+}
+
+// checkText says what is wrong with the text typed so far, when the action
+// reads it as more than a note; "" when it can go on to the confirm step.
+func (s askState) checkText() string {
+	switch a := s.choices[s.choice]; {
+	case a == "continue" && (s.item.Item == kindOverCap || s.item.Item == kindOverBudget):
+		r, _, err := leadingRaise(s.item.Item, strings.Fields(s.text))
+		switch {
+		case err != nil:
+			return err.Error()
+		case r.empty():
+			return textHint(s.item, a)
+		}
+	}
+	return ""
 }
 
 // startAnswer opens the pick step for e, or says why it cannot.
@@ -279,9 +313,12 @@ func askUpdate(s askState, items []inboxEntry, selKey, k string) (askState, askE
 	case askText:
 		switch k {
 		case "enter":
-			label, optional := textPrompt(s.choices[s.choice])
+			label, optional := textPrompt(s.item, s.choices[s.choice])
 			if !optional && strings.TrimSpace(s.text) == "" {
-				return s, askEffect{say: label + " is needed"}
+				return s, askEffect{say: label + " is needed: " + textHint(s.item, s.choices[s.choice])}
+			}
+			if why := s.checkText(); why != "" {
+				return s, askEffect{say: why}
 			}
 			s.mode = askConfirm
 		case "esc":
@@ -316,9 +353,19 @@ func cancelAnswer(s askState) (askState, askEffect) {
 func (s askState) pending() answer {
 	action := s.choices[s.choice]
 	a := answer{Graph: s.graph, Item: s.item, Action: action}
-	switch action {
-	case "merge", "reply":
+	words := strings.Fields(s.text)
+	switch {
+	case action == "merge" || action == "reply":
 		a.Value = strings.TrimSpace(s.text)
+	case action == "continue" && (s.item.Item == kindOverCap || s.item.Item == kindOverBudget):
+		// checkText has already let it through, so an error here is a limit
+		// left empty, which the confirm screen shows as nothing raised.
+		r, note, _ := leadingRaise(s.item.Item, words)
+		a.Raise, a.Note = r, strings.Join(note, " ")
+	case action == "approve" && s.item.Item == kindRouteUndecided:
+		if len(words) > 0 {
+			a.Value, a.Note = words[0], strings.Join(words[1:], " ")
+		}
 	default:
 		a.Note = strings.TrimSpace(s.text)
 	}
@@ -341,15 +388,19 @@ func askLines(s askState, items []inboxEntry, width int) []string {
 		if len(items) == 0 {
 			out = append(out, "  nothing needs you")
 		}
+		ids := inboxIDs(items)
 		for i, e := range items {
 			mark := "  "
 			if i == s.cursor {
 				mark = "› "
 			}
-			out = append(out, mark+strings.Join(inboxFields(e), "  "))
+			out = append(out, mark+strings.Join(inboxFields(e, ids[i]), "  "))
 		}
 	case askPick:
 		out = append(out, "answer "+itemLabel(s.item)+"   ↑↓ or 1-9 choose · enter next · esc cancel")
+		if s.item.Cap != "" {
+			out = append(out, "  now  "+clean(s.item.Cap))
+		}
 		for i, c := range s.choices {
 			mark := "  "
 			if i == s.choice {
@@ -358,8 +409,14 @@ func askLines(s askState, items []inboxEntry, width int) []string {
 			out = append(out, fmt.Sprintf("%s%d %s", mark, i+1, clean(c)))
 		}
 	case askText:
-		label, _ := textPrompt(s.choices[s.choice])
+		label, _ := textPrompt(s.item, s.choices[s.choice])
 		out = append(out, "answer "+itemLabel(s.item)+": "+clean(s.choices[s.choice])+"   enter next · esc cancel")
+		if s.item.Cap != "" {
+			out = append(out, "  now  "+clean(s.item.Cap))
+		}
+		if hint := textHint(s.item, s.choices[s.choice]); hint != "" {
+			out = append(out, "  "+hint)
+		}
 		out = append(out, label+": "+s.text+"▏")
 	case askConfirm:
 		a := s.pending()
@@ -376,6 +433,17 @@ func askLines(s askState, items []inboxEntry, width int) []string {
 				out = append(out, "  into      "+clean(a.Value))
 			case "reply":
 				out = append(out, "  text      "+clean(a.Value))
+			case "approve":
+				if a.Item.Item == kindRouteUndecided {
+					out = append(out, "  profile   "+clean(a.Value))
+				}
+			case "continue":
+				if a.Item.Cap != "" {
+					out = append(out, "  now       "+clean(a.Item.Cap))
+				}
+				if !a.Raise.empty() {
+					out = append(out, "  raise to  "+clean(a.Raise.String()))
+				}
 			}
 		}
 		note := a.Note

@@ -204,9 +204,9 @@ move the cursor or clear your screen; `--json` output is untouched.
 | `graphwatch edges` | list a graph's dependencies; `--as-flow` prints prerequisite to dependent | `graphwatch edges --as-flow <graph>` |
 | `graphwatch runs` | a node's runs and how they were judged; `runs show <graph> <node> <run>` (node by key or id, run by id or unique prefix; `--full` prints evidence in full) | `graphwatch runs <graph> <node>` |
 | `graphwatch review` | human review items holding a graph (`--open`, `--all`), then the gates awaiting a decision; `review show <graph> <item>` | `graphwatch review <graph>` |
-| `graphwatch decide` | record an arbitrator's decision on a gate node (`--note`, `--follow-up`, repeatable); prints the node's new status and the nodes it released | `graphwatch decide <graph> ship-gate ship --note "smoke passed"` |
+| `graphwatch decide` | record an arbitrator's decision on a gate node, named by key, id, or the start of its id as `inbox` shows it (`--note`, `--follow-up`, repeatable); prints the node's new status and the nodes it released | `graphwatch decide <graph> ship-gate ship --note "smoke passed"` |
 | `graphwatch inbox` | one numbered list of what needs a person (see [What needs you](#what-needs-you)), each with the actions that answer it; prints `nothing needs you` when empty | `graphwatch inbox <graph> [--watch secs] [--kind review|gate|held]` |
-| `graphwatch resolve` | answer a review item with any action the service takes for its kind: `approve`, `reject`, `rejudge`, `accept`, `override`, `keep`, `merge`, `discard`, `keep_a`/`keep_b`/`keep_both`, `dismiss`, `retry`, `reply`, `fail`. Flags: `--note` (required for override), `--into` (merge target), `--text` (reply), `--profile` (approve an undecided route). graphwatch does not check the word against the kind: a wrong one prints the service's 400 and the item's kind. `inbox` and `attend` list each item's actions. Prints the node's new status and its dependents. Needs arbitrator rights | `graphwatch resolve <graph> run:3f9a rejudge`, `graphwatch resolve <graph> obs:12 merge --into obs:7` |
+| `graphwatch resolve` | answer a review item with any action the service takes for its kind: `approve`, `reject`, `rejudge`, `accept`, `override`, `keep`, `merge`, `discard`, `keep_a`/`keep_b`/`keep_both`, `dismiss`, `retry`, `reply`, `fail`. Flags: `--note` (required for override), `--into` (merge target), `--text` (reply), `--profile` (approve an undecided route, the hosted service's), `--max-turns` and `--max-usd` (continue on a step over its cap: the raised cap, one at least; whole turns of 1 or more, dollars above 0), `--token-budget` (continue on a graph over its token budget, Graph Watch Lite's: the new budget, above the tokens used). `continue` on an over-cap or over-budget item without its raised limit is refused here, with the server's own sentence, before anything is sent (see [Over a cap](#over-a-cap)). Otherwise graphwatch does not check the word against the kind: a wrong one prints the service's 400 and the item's kind. `inbox` and `attend` list each item's actions. `<item>` is the id `inbox` shows, a unique prefix of it (4 characters or more, with or without the kind in front), or the whole id; a prefix that fits several lists them and sends nothing. Prints the node's new status and its dependents. Needs arbitrator rights | `graphwatch resolve <graph> run:3f9a rejudge`, `graphwatch resolve <graph> obs:12 merge --into obs:7`, `graphwatch resolve <graph> node_over_cap:01a2... continue --max-turns 120` |
 | `graphwatch attend` | follow a graph and answer what needs you inline (see Attended mode); `--poll` sets the re-read interval in seconds, default 15 | `graphwatch attend <graph>` |
 | `graphwatch epochs` | replay history; `epochs show <graph> <epoch>` | `graphwatch epochs <graph>` |
 | `graphwatch access` | who can reach a graph (`--full-ids`) | `graphwatch access <graph>` |
@@ -336,6 +336,48 @@ A review item of a kind graphwatch does not know, with no actions on its row,
 offers nothing ("answer this one in the app, or update graphwatch"): a
 guessed approve or reject would only be refused.
 
+**Ids.** `inbox`, `review` and the watch view's panel show an id as
+the shortest prefix that is unique among the rows shown, and never fewer than
+8 characters, so it can be pasted into `resolve`, `review show` or `decide`
+(the other tables keep their 8 characters, and `--full-ids` where they have it).
+Graph Watch Lite makes ids in time order, so the first 8 characters of
+everything made in the same minute are the same, and its review item ids start
+with the item's kind
+(`node_over_cap:<run id>`); while the kind has its own column, the kind is
+left off the id. `resolve` takes that shortened id, a longer prefix (4
+characters or more, with or without the kind), or the whole id. A prefix that
+fits several items prints them whole and sends nothing; one that fits an open
+item and a resolved one means the open one.
+
+### Over a cap
+
+A step over its cap (`node_over_cap`, both servers) and, on Graph Watch Lite, an
+epoch over the graph's token budget (`graph_over_budget`) wait for a person.
+`continue` raises the limit and lets the work go on; both servers refuse it
+without a raised limit in the request, so the answer carries one:
+
+```bash
+graphwatch resolve <graph> <item> continue --max-turns 120      # or --max-usd 10, or both
+graphwatch resolve <graph> <item> split --note "too big"        # stop the step; needs no limit
+graphwatch resolve <graph> <item> continue --token-budget 500000  # a graph over its token budget
+```
+
+This is the command `enforcer dispatch status` prints for such an item. With
+no usable limit, `continue` is refused here and nothing is sent:
+`continue needs a raised cap: max_turns (>= 1) and/or max_usd (> 0)` (the
+server's own sentence; for a budget, `continue needs a token_budget above the N
+tokens this epoch has used`, when the row says N). A limit flag on any other
+action is a usage error (exit 2). `inbox --json` carries the row's current cap
+and usage as `cap`, and `review show` prints it as `limit:`.
+
+`attend` and the watch view show that line first (`cap max_turns 1; used 2
+turns`) and then ask for the new limit: `120` raises the turn cap, `$10` the
+dollar cap, `120 $10` both (`turns=120` and `usd=10` also work), and a
+graph over budget takes the new token budget; whatever follows is the note.
+An undecided route (`route_undecided`, the hosted service's) asks for the
+profile on approve: `attend` takes `<n> approve profile=<id> [note...]`, the
+watch view asks for it in its text step.
+
 A server that does not serve the frontier, sends no `held` list (an empty
 list is an answer; a missing one is an older server), or refuses a graph that
 is not a dag (mode `graph`: `409 graph_not_acyclic`, which both servers
@@ -357,6 +399,8 @@ same on every platform:
 
 ```
 <n> approve|reject|override [note...]   answer review item n (override needs a note)
+<n> continue <cap> [note...]            a step over its cap: 120, $10 or 120 $10; a graph over budget: the new token budget
+<n> approve profile=<id> [note...]      an undecided route (the hosted service's)
 <n> decide <decision> [note...]         decide gate n
 list    help    quit
 ```
@@ -469,7 +513,7 @@ rings nothing. `--no-bell` silences it.
 | `enter` | in the panel: move the graph selection to the item's node |
 | `a` | answer the item under the panel cursor, or the item on the selected node |
 | `1`-`9`, arrows, `enter` | choose a gate's decision (its `options`, else approve/reject) or a review item's action (the ones `inbox` and `attend` show); an item with none says to answer it in the app |
-| text, `backspace`, `enter` | the note (optional; required for `override`), or the merge target / reply text |
+| text, `backspace`, `enter` | the note (optional; required for `override`), the merge target / reply text, the raised cap for `continue` on an over-cap step or the new token budget on an over-budget graph (`120`, `$10`, `120 $10`; the current cap and usage are shown above it), or the profile id for `approve` on an undecided route |
 | `y` | on the confirm screen: send it. Any other key cancels and writes nothing |
 | `esc` | cancel the answer, or close the panel |
 
