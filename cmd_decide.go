@@ -64,8 +64,15 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 	node := findNode(nodes, ref)
 	if node == nil {
 		// The id inbox shows is the shortest prefix unique among its rows, so
-		// a gate is also found by the start of its id.
-		switch m := gatesByPrefix(nodes, ref); len(m) {
+		// a gate is also found by the start of its id. Gates made in the same
+		// minute share their first characters, and the inbox lists only the
+		// gates that need a decision: when the start fits several, the ones
+		// that need one are the ones meant.
+		m := gatesByPrefix(nodes, ref)
+		if len(m) > 1 {
+			m = gatesToDecide(ctx, env.client, graphID, m)
+		}
+		switch len(m) {
 		case 0:
 			fmt.Fprintf(env.errOut, "graphwatch: no node %q in graph %s\n", ref, graphID)
 			return exitRuntime
@@ -125,6 +132,34 @@ func gatesByPrefix(nodes []apiNodeFull, ref string) []apiNodeFull {
 		if n.Type == "gate" && strings.HasPrefix(n.ID, ref) {
 			out = append(out, n)
 		}
+	}
+	return out
+}
+
+// gatesToDecide narrows gates that share a prefix to the ones in the needs-you
+// list (collectInbox: a gate ready to decide, or held by its decision and
+// decided again), the way reviewMatches names an open item before a resolved
+// one. When none of them needs a decision, or the list cannot be read, they
+// are all returned and the caller says the prefix is ambiguous.
+func gatesToDecide(ctx context.Context, c *client, graphID string, gates []apiNodeFull) []apiNodeFull {
+	read, err := collectInbox(ctx, c, graphID)
+	if err != nil {
+		return gates
+	}
+	need := map[string]bool{}
+	for _, e := range read.Entries {
+		if e.Type == "gate" {
+			need[e.ID] = true
+		}
+	}
+	var out []apiNodeFull
+	for _, g := range gates {
+		if need[g.ID] {
+			out = append(out, g)
+		}
+	}
+	if len(out) == 0 {
+		return gates
 	}
 	return out
 }

@@ -208,3 +208,125 @@ func TestDecideTakesAGateIDPrefix(t *testing.T) {
 		t.Errorf("short: code %d, %q", code, errOut)
 	}
 }
+
+// onlyShipNeedsYou is Appendix B after hold_gate was decided: it is no longer
+// held, so ship_gate is the one gate that needs a person, while hold_gate is still a
+// gate of the graph whose id starts the same way.
+func onlyShipNeedsYou(shape string) map[string]any {
+	routes := appendixB(shape)
+	fr := routes["/graphs/"+fxGraph+"/frontier"].(fakeEnvelope)
+	var held []map[string]any
+	for _, h := range fr["held"].([]map[string]any) {
+		if h["node_id"] != fxHold {
+			held = append(held, h)
+		}
+	}
+	fr["held"] = held
+	return routes
+}
+
+// The id inbox shows for a gate is the one decide takes, even when the gates
+// that do not need a decision share its start. Only the gates in the inbox
+// are told apart by inbox, so decide looks at those first, as resolve looks
+// at open items before resolved ones.
+func TestDecideTakesTheShownIDWhenGatesThatNeedNothingShareIt(t *testing.T) {
+	for _, shape := range []string{"lite", "hosted"} {
+		t.Run(shape, func(t *testing.T) {
+			f := newFakeAPI(t, onlyShipNeedsYou(shape))
+			f.posts = map[string]fakeReply{"/graphs/" + fxGraph + "/nodes/" + fxShip + "/decide": {200, map[string]any{
+				"success": true, "data": map[string]any{"frontier": []map[string]any{}}}}}
+			out, _, code := runCLI(t, f, "inbox", fxGraph, "--no-color")
+			if code != 0 {
+				t.Fatalf("code %d:\n%s", code, out)
+			}
+			read, err := collectInbox(context.Background(), newClient(f.URL, apiKey("test-key")), fxGraph)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shown := idColumn(t, out)
+			var id string
+			for i, e := range read.Entries {
+				if e.Type == "gate" {
+					if id != "" {
+						t.Fatalf("more than one gate needs you:\n%s", out)
+					}
+					id = shown[i]
+				}
+			}
+			nodes, err := newClient(f.URL, apiKey("test-key")).nodesFull(context.Background(), fxGraph)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id == "" || len(gatesByPrefix(nodes, id)) < 2 {
+				// The point of the test: the shown id fits ship_gate and hold_gate.
+				t.Fatalf("id %q fits %d gates, want 2 or more:\n%s", id, len(gatesByPrefix(nodes, id)), out)
+			}
+
+			out, errOut, code := runCLI(t, f, "decide", fxGraph, id, "ship")
+			if code != 0 || !strings.Contains(out, `ship_gate decided "ship"`) {
+				t.Fatalf("decide %s: code %d: %q\n%s", id, code, errOut, out)
+			}
+		})
+	}
+}
+
+// When no gate that the prefix fits needs a decision, or two of them do, the
+// prefix is still ambiguous: every candidate is listed and nothing is sent.
+func TestDecideStaysAmbiguousWhenNoSingleGateNeedsYou(t *testing.T) {
+	routes := onlyShipNeedsYou("lite")
+	// ship_gate no longer needs a decision either (the frontier is empty).
+	routes["/graphs/"+fxGraph+"/frontier"] = fakeEnvelope{"data": []any{}, "held": []map[string]any{}}
+	f := newFakeAPI(t, routes)
+	_, errOut, code := runCLI(t, f, "decide", fxGraph, "01a298f4-fd", "ship")
+	if code != 2 || !strings.Contains(errOut, "ambiguous") || !strings.Contains(errOut, fxShip) || !strings.Contains(errOut, fxHold) {
+		t.Errorf("code %d, %q", code, errOut)
+	}
+	for _, r := range f.requests() {
+		if strings.HasPrefix(r, "POST ") {
+			t.Errorf("an ambiguous prefix sent %s", r)
+		}
+	}
+}
+
+// --limit cuts rows, not ids: an id read from a cut table still names one
+// item, because it is unique among every item listed, not only among the rows
+// left.
+func TestLimitedTablesShowIDsThatAreUniqueAmongTheRowsCut(t *testing.T) {
+	// Three open items whose ids share their first characters; one row is shown.
+	routes := appendixB("lite")
+	const fxFlaky2 = "01a298f4-fe99-7000-b1b1-0a0a0a0a0a0a"
+	rows := routes["/graphs/"+fxGraph+"/review"].([]map[string]any)
+	second := map[string]any{}
+	for k, v := range rows[0] {
+		second[k] = v
+	}
+	second["id"], second["node_id"], second["node_key"] = "rejections_exhausted:"+fxFlaky2+":1", fxFlaky2, "flaky2"
+	routes["/graphs/"+fxGraph+"/review"] = append(rows, second)
+	f := newFakeAPI(t, routes)
+
+	out, _, code := runCLI(t, f, "review", fxGraph, "--limit", "1", "--no-color")
+	if code != 0 {
+		t.Fatalf("code %d:\n%s", code, out)
+	}
+	id := strings.Fields(strings.Split(out, "\n")[1])[0]
+	items, err := newClient(f.URL, apiKey("test-key")).reviewItems(context.Background(), fxGraph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := reviewMatches(items, id); len(m) != 1 {
+		t.Errorf("review --limit 1 shows %q, which names %d items:\n%s", id, len(m), out)
+	}
+	if shown, errOut, code := runCLI(t, f, "review", "show", fxGraph, id, "--no-color"); code != 0 || !strings.Contains(shown, "item:   ") {
+		t.Errorf("review show %s: code %d %q\n%s", id, code, errOut, shown)
+	}
+
+	// The same in the inbox: the first row's id names only its own item.
+	out, _, code = runCLI(t, f, "inbox", fxGraph, "--limit", "1", "--no-color")
+	if code != 0 {
+		t.Fatalf("code %d:\n%s", code, out)
+	}
+	id = idColumn(t, out)[0]
+	if m := reviewMatches(items, id); len(m) != 1 {
+		t.Errorf("inbox --limit 1 shows %q, which names %d items:\n%s", id, len(m), out)
+	}
+}

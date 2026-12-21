@@ -86,6 +86,10 @@ func runReview(ctx context.Context, env *cliEnv, args []string) int {
 			shown = append(shown, it)
 		}
 	}
+	// --limit cuts the rows, not the ids: an id reads as the shortest prefix
+	// unique among everything listed, so it never fits an item that was cut
+	// from the table (resolve and review show look at every open item).
+	listed := shown
 	if env.limit > 0 && len(shown) > env.limit {
 		shown = shown[:env.limit]
 	}
@@ -99,12 +103,15 @@ func runReview(ctx context.Context, env *cliEnv, args []string) int {
 		}
 		return exitOK
 	}
-	// Each id column reads as the shortest prefix unique among its rows (ids.go);
-	// the item's own column has the kind in its next column, so drops it.
+	// Each id column reads as the shortest prefix unique among its rows (ids.go;
+	// the item column among every row listed, cut or not); the item's own
+	// column has the kind in its next column, so drops it.
 	var itemIDs, nodeIDs, runIDs []string
-	idRows := make([]idRow, len(shown))
-	for i, it := range shown {
+	idRows := make([]idRow, len(listed))
+	for i, it := range listed {
 		idRows[i] = idRow{id: it.ID, kind: it.Kind}
+	}
+	for _, it := range shown {
 		nodeIDs, runIDs = append(nodeIDs, it.NodeID), append(runIDs, it.RunID)
 	}
 	itemIDs, nodeIDs, runIDs = tableIDs(idRows), shortestPrefixes(nodeIDs, minIDLen), shortestPrefixes(runIDs, minIDLen)

@@ -337,8 +337,9 @@ offers nothing ("answer this one in the app, or update graphwatch"): a
 guessed approve or reject would only be refused.
 
 **Ids.** `inbox`, `review` and the watch view's panel show an id as
-the shortest prefix that is unique among the rows shown, and never fewer than
-8 characters, so it can be pasted into `resolve`, `review show` or `decide`
+the shortest prefix that is unique among the rows listed (rows `--limit` cuts
+count too), and never fewer than 8 characters, so it can be pasted into
+`resolve`, `review show` or `decide`
 (the other tables keep their 8 characters, and `--full-ids` where they have it).
 Graph Watch Lite makes ids in time order, so the first 8 characters of
 everything made in the same minute are the same, and its review item ids start
@@ -347,7 +348,11 @@ with the item's kind
 left off the id. `resolve` takes that shortened id, a longer prefix (4
 characters or more, with or without the kind), or the whole id. A prefix that
 fits several items prints them whole and sends nothing; one that fits an open
-item and a resolved one means the open one.
+item and a resolved one means the open one. `decide` reads a gate the same
+way: a start that fits several gates means the one that needs a decision (a
+gate ready to decide, or held by its decision), so the id `inbox` shows works
+while the graph's other gates, done or not ready yet, share its first
+characters.
 
 ### Over a cap
 

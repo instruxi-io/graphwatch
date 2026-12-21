@@ -77,12 +77,14 @@ and say so in the commit.
    asks for the profile. A flag that does not belong to the action is a usage
    error.
    **Ids in tables are usable ids** (`ids.go`): the shortest prefix that is
-   unique among the rows shown, never under 8 characters, with Lite's `<kind>:`
-   left off while the kind has its own column. `resolve`, `review show` and
-   `decide` take it back (an exact id first, else a prefix of 4 or more
-   characters, open items before resolved ones; an ambiguous prefix lists the
-   candidates whole and sends nothing). Any new table that prints an id the
-   person is meant to paste goes through `tableIDs`.
+   unique among the rows listed (before `--limit` cuts any), never under 8
+   characters, with Lite's `<kind>:` left off while the kind has its own column.
+   `resolve`, `review show` and `decide` take it back (an exact id first, else a
+   prefix of 4 or more characters: open items before resolved ones, and gates
+   that need a decision, as `collectInbox` lists them, before gates that do not;
+   an ambiguous prefix lists the candidates whole and sends nothing). Any new
+   table that prints an id the person is meant to paste goes through
+   `tableIDs`.
 4. **Watch mode writes only when a person answers: an explicit keystroke and a
    y/N confirm, through the same calls as attend. `--read-only` makes it write
    nothing.** (graphwatch's watch view: `a`, then `y`, through `sendAnswer`.)

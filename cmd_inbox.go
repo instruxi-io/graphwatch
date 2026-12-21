@@ -338,10 +338,11 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		}
 		return reportError(env.errOut, err)
 	}
-	entries = filterKind(entries, kind)
-	if env.limit > 0 && len(entries) > env.limit {
-		entries = entries[:env.limit]
-	}
+	// Ids read as the shortest prefix unique among every row of this list, not
+	// only among the rows --limit leaves, so one shown never fits a row that
+	// was cut.
+	all := filterKind(entries, kind)
+	entries = firstEntries(all, env.limit)
 	if env.json {
 		if entries == nil {
 			entries = []inboxEntry{}
@@ -357,12 +358,12 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 			fmt.Fprintln(env.out, localNote(read))
 		}
 		if watch > 0 {
-			return watchInbox(ctx, env, graphID, kind, entries, watch)
+			return watchInbox(ctx, env, graphID, kind, all, watch)
 		}
 		return exitOK
 	}
 	rows := make([][]string, len(entries))
-	ids := inboxIDs(entries)
+	ids := inboxIDs(all)
 	for i, e := range entries {
 		rows[i] = append([]string{fmt.Sprint(i + 1)}, inboxFields(e, ids[i])...)
 	}
@@ -375,9 +376,17 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		fmt.Fprintln(env.out, localNote(read))
 	}
 	if watch > 0 {
-		return watchInbox(ctx, env, graphID, kind, entries, watch)
+		return watchInbox(ctx, env, graphID, kind, all, watch)
 	}
 	return exitOK
+}
+
+// firstEntries is the first limit entries, or all of them when limit is 0.
+func firstEntries(entries []inboxEntry, limit int) []inboxEntry {
+	if limit > 0 && len(entries) > limit {
+		return entries[:limit]
+	}
+	return entries
 }
 
 // entryActions is the ACTIONS cell: a review item's actions, "decide" for a
@@ -453,13 +462,9 @@ func watchInbox(ctx context.Context, env *cliEnv, graphID, kind string, first []
 	defer t.Stop()
 	fetch := func(ctx context.Context) ([]inboxEntry, error) {
 		read, err := collectInbox(ctx, env.client, graphID)
-		entries := filterKind(read.Entries, kind)
-		if env.limit > 0 && len(entries) > env.limit {
-			entries = entries[:env.limit]
-		}
-		return entries, err
+		return filterKind(read.Entries, kind), err
 	}
-	followInbox(ctx, env.out, env.errOut, first, fetch, t.C, time.Now)
+	followInbox(ctx, env.out, env.errOut, first, env.limit, fetch, t.C, time.Now)
 	return exitOK
 }
 
@@ -467,8 +472,12 @@ func watchInbox(ctx context.Context, env *cliEnv, graphID, kind string, first []
 // the fetch injected so a test drives it without waiting. Items are matched by
 // type and id, not by their printed line, because the AGE column changes every
 // minute and would otherwise read as one item leaving and another arriving.
-func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, fetch func(context.Context) ([]inboxEntry, error), ticks <-chan time.Time, now func() time.Time) {
+// first and what fetch returns are whole lists; limit (0: no limit) is how
+// many of each are followed and printed, while ids still read as unique among
+// the whole list, so one printed never fits an item that was cut.
+func followInbox(ctx context.Context, out, errOut io.Writer, first []inboxEntry, limit int, fetch func(context.Context) ([]inboxEntry, error), ticks <-chan time.Time, now func() time.Time) {
 	identity := func(e inboxEntry) string { return e.Type + " " + e.ID }
+	prevAll, prev := first, firstEntries(first, limit)
 	known := map[string]inboxEntry{}
 	for _, e := range prev {
 		known[identity(e)] = e
@@ -479,7 +488,7 @@ func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, 
 			return
 		case <-ticks:
 		}
-		cur, err := fetch(ctx)
+		curAll, err := fetch(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -488,10 +497,11 @@ func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, 
 			fmt.Fprintf(errOut, "%s refresh failed: %v\n", now().Format("15:04:05"), err)
 			continue
 		}
+		cur := firstEntries(curAll, limit)
 		stamp := now().Format("15:04:05")
 		// Ids read as the shortest prefix unique among everything this pass
-		// prints: the items that arrived and the ones that left.
-		all := append(append([]inboxEntry(nil), cur...), prev...)
+		// could print: the items that arrived and the ones that left, cut or not.
+		all := append(append([]inboxEntry(nil), curAll...), prevAll...)
 		shown := map[string]string{}
 		for i, id := range inboxIDs(all) {
 			shown[identity(all[i])] = id
@@ -516,7 +526,7 @@ func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, 
 			buf.WriteString("\a")
 		}
 		io.WriteString(out, buf.String())
-		known, prev = next, cur
+		known, prev, prevAll = next, cur, curAll
 	}
 }
 
