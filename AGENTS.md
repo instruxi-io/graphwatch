@@ -31,9 +31,13 @@ cd demos/graph-live && GITHUB_TOKEN=$(gh auth token) npm ci && npm run typecheck
 real API and adds the key there, so the key never reaches the bundle or the
 browser. Do not move the key into client code.
 
-The golden tests at the root compare the layered layout (four frames)
-and the mycelium demo frames (mid-growth and settled, particles removed) against
-text files in `testdata/`. Growth is seeded from node ids with no clock and no
+The golden tests at the root compare the layered layout (four frames),
+the mycelium demo frames (mid-growth and settled, particles removed) and the
+small panes (`testdata/small_panes.txt`: what `--layout auto` draws at 60 by 20
+and 40 by 12, and the one line under 40 by 10) against text files in
+`testdata/`. `TestPaneUnderPTY` runs the built binary under util-linux
+`script` at 50 by 15, resizes it and hangs it up; it skips where `script` is
+missing and under `-short`. Growth is seeded from node ids with no clock and no
 randomness; if you change what is drawn, regenerate the goldens on purpose
 (`go test ./... -run GoldenPinned -update`)
 and say so in the commit.
@@ -109,6 +113,19 @@ and say so in the commit.
    `nodes claim` claims one node with one POST, and `attend` and the watch
    view post the same two when you answer; none writes unless you run it that
    way); each lives in `cmd_<name>.go` and registers itself from `init()`.
+
+10. **Never exit because a terminal is small, and leave it as you found it.**
+    A pane in a multiplexer (Herdr, tmux) is often half a screen. Every
+    full-screen loop draws into the size `termSize` reads (never a made-up
+    one), draws `tinyFrame` under 40 by 10 (`tooSmall`), re-measures on
+    SIGWINCH (`resizeSignals`, a no-op on Windows: keep the per-OS code in
+    `signals_unix.go` / `signals_windows.go`) and once a second, and leaves
+    through `altOff`. Contexts that end a view take `stopSignals`, which
+    include SIGHUP (closing a pane sends it twice, never SIGTERM): the first
+    ends the loop, the restore runs and the exit code is 0; `keepHangup` in
+    `main` keeps a second one from killing the process half way.
+    `--status-file` writes only when its summary changes (`statusWriter`), and
+    always through a rename.
 
 ## Credentials
 

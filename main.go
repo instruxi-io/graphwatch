@@ -24,18 +24,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
+	"sync/atomic"
 	"time"
 
 	"math/rand/v2"
 )
 
 func main() {
+	keepHangup() // before anything subscribes: a second SIGHUP must never kill half way through a restore
 	if code, ok := dispatch(os.Args[1:], os.Stdout, os.Stderr); ok {
 		os.Exit(code)
 	}
@@ -46,6 +45,7 @@ func main() {
 // passed in so a test can list them against the help and the README.
 type watchFlags struct {
 	base, keyFile, graphID, motion, layout *string
+	statusFile                             *string
 	demoMode, stay, json, noColor          *bool
 	size, workers, fps, limit              *int
 	failRate                               *float64
@@ -64,7 +64,8 @@ func defineWatchFlags(fs *flag.FlagSet) *watchFlags {
 	o.stay = fs.Bool("stay", false, "keep watching after the plan completes")
 	o.fps = fs.Int("fps", 15, "frames per second (only changed cells are sent)")
 	o.motion = fs.String("motion", "events", "events: motion follows graph events and a quiet graph stops drawing; continuous: running nodes pulse and stream particles every frame")
-	o.layout = fs.String("layout", "layers", "layers: top-to-bottom layers; mycelium: a radial growth view with roots at the centre; waterfall: the plan's timeline, one bar per node on a shared time axis; tree: a git-style graph, one node per line with branch and merge rails. tab switches layout while watching")
+	o.layout = fs.String("layout", "auto", "auto: layers when the terminal is at least 80x24, the tree below that, following the terminal as it is resized; layers: top-to-bottom layers; mycelium: a radial growth view with roots at the centre; waterfall: the plan's timeline, one bar per node on a shared time axis; tree: a git-style graph, one node per line with branch and merge rails. tab switches layout while watching")
+	o.statusFile = fs.String("status-file", "", "write a small JSON summary of what is drawn to this file whenever it changes: {graph, needs_you, running, done, total, state, updated_at}; state is needs_you, running, idle, done or offline")
 	fs.BoolVar(&watchReadOnly, "read-only", false, "write nothing: hide the answer keys (a) so the watch view only reads; the needs-you panel (n) still lists")
 	fs.BoolVar(&watchNoBell, "no-bell", false, "do not ring the terminal bell when a new item needs you")
 	fs.IntVar(&watchCondense, "condense", defaultCondense, "layered view: draw each connected group of at least this many finished nodes as one node (enter opens it, x folds it, X folds every opened group, c toggles); 0 draws every node")
@@ -103,22 +104,22 @@ func watchMain() {
 		os.Exit(2)
 	}
 	clientTimeout = *o.timeout
-	if *layout != "layers" && *layout != "mycelium" && *layout != "waterfall" && *layout != "tree" {
-		fmt.Fprintln(os.Stderr, "graphwatch: --layout must be layers, mycelium, waterfall or tree")
+	if *layout != "auto" && *layout != "layers" && *layout != "mycelium" && *layout != "waterfall" && *layout != "tree" {
+		fmt.Fprintln(os.Stderr, "graphwatch: --layout must be auto, layers, mycelium, waterfall or tree")
 		os.Exit(2)
 	}
 	if *graphID == "" && !*demoMode && !isTerminal(os.Stdin) {
 		runHelp(nil, os.Stderr, os.Stderr)
 		os.Exit(exitUsage)
 	}
-	if msg := watchTermProblem(isTerminal(os.Stdout), *o.noColor || os.Getenv("NO_COLOR") != "", os.Getenv("TERM") == "dumb", termSizeRaw); msg != "" {
+	if msg := watchTermProblem(isTerminal(os.Stdout), *o.noColor || os.Getenv("NO_COLOR") != "", os.Getenv("TERM") == "dumb"); msg != "" {
 		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(exitUsage)
 	}
 
 	// The mycelium demo needs no graph: it works a plan in-process.
 	if *demoMode && *layout == "mycelium" {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
 		defer cancel()
 		v := newView()
 		v.mycelium = true
@@ -142,13 +143,13 @@ func watchMain() {
 		fmt.Fprintln(os.Stderr, strings.TrimPrefix(err.Error(), "graphwatch: "))
 		os.Exit(2)
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
 	defer cancel()
 	c := newClient(baseURL, cred)
 	c.slowNote = os.Stderr // only until the first read: after that the alternate screen owns the terminal
 	v := newView()
 	v.continuous = *motion == "continuous"
-	watchPane = ""
+	watchPane, watchAuto, watchStatusFile = "", *layout == "auto", *o.statusFile
 	if *layout == "waterfall" || *layout == "tree" {
 		watchPane = *layout
 	}
@@ -231,11 +232,15 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	}
 	pace := newPacer()
 	graphTick := pace.subscribe()
+	var lastRead atomic.Int32 // a readOutcome, for --status-file
 	go func() {
 		var seen [2]int // last read's node and edge counts: how many pages to send at once
 		for {
 			if n, e, err := loadGraph(ctx, c, v, *graphID, seen); err == nil {
 				seen = [2]int{n, e}
+				lastRead.Store(readOK)
+			} else if ctx.Err() == nil {
+				lastRead.Store(readFailed)
 			}
 			select {
 			case <-ctx.Done():
@@ -313,59 +318,91 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 		}
 	}
 
-	// The terminal: alternate screen, no cursor, restored on every exit path.
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?25l\x1b[2J")
-	restore := func() { os.Stdout.WriteString("\x1b[0m\x1b[?25h\x1b[?1049l") }
+	// The terminal: alternate screen, no cursor, restored on every exit path
+	// (q, Ctrl-C, SIGTERM and the SIGHUP of a closing pane all end the loop).
+	os.Stdout.WriteString(altOn)
+	restore := func() { os.Stdout.WriteString(altOff) }
 	defer restore()
 
+	// What is drawn in auto (the default): the layered picture when it fits,
+	// the tree when it does not, following the terminal as it is resized,
+	// until a layout key chooses one.
+	auto := watchAuto && watchPane == "" && !v.isMycelium()
+	var scr screen
+	setLayout := func(name string) {
+		wf.setOpen(name == "waterfall")
+		tr.setOpen(name == "tree")
+		switch name {
+		case "layers":
+			v.setMycelium(false)
+		case "mycelium":
+			v.setMycelium(true)
+		case "waterfall":
+			wfPoke()
+		}
+		statsPoke()
+		scr.reset()
+	}
 	w, h := termSize()
-	sizeT := time.NewTicker(time.Second)
+	fit := func() {
+		if auto && !tooSmall(w, h) {
+			if want := autoLayout(w, h); want != layoutNow(v, wf, tr) {
+				setLayout(want)
+			}
+		}
+	}
+	fit()
+	winch, stopWinch := resizeSignals()
+	defer stopWinch()
+	resized := func() {
+		if nw, nh := termSize(); nw != w || nh != h {
+			w, h = nw, nh
+			scr.reset()
+			fit()
+		}
+	}
+	var status *statusWriter
+	if watchStatusFile != "" {
+		status = &statusWriter{path: watchStatusFile}
+	}
+	sizeT := time.NewTicker(time.Second) // the fallback: Windows has no SIGWINCH, and a lost signal heals here
 	defer sizeT.Stop()
 	frameT := time.NewTicker(time.Second / time.Duration(max(*fpsP, 1)))
 	defer frameT.Stop()
 	last := time.Now()
-	var scr screen
 loop:
 	for {
 		select {
 		case <-ctx.Done():
 			break loop
-		case k := <-keys:
-			// Layouts switch in place: tab cycles them; m, w and t go straight
-			// to mycelium, the waterfall and the tree (again returns).
-			cur := layoutNow(v, wf, tr)
-			setLayout := func(name string) {
-				wf.setOpen(name == "waterfall")
-				tr.setOpen(name == "tree")
-				switch name {
-				case "layers":
-					v.setMycelium(false)
-				case "mycelium":
-					v.setMycelium(true)
-				case "waterfall":
-					wfPoke()
-				}
-				statsPoke()
-				scr.reset()
+		case k, ok := <-keys:
+			if !ok { // stdin ended (a hung-up terminal): stop reading, keep drawing until told to stop
+				keys = nil
+				continue
 			}
-			closePanes := func() { wf.setOpen(false); tr.setOpen(false); scr.reset() }
+			// Layouts switch in place: tab cycles them; m, w and t go straight
+			// to mycelium, the waterfall and the tree (again returns). Any of
+			// them is a choice, so auto stops following the size.
+			cur := layoutNow(v, wf, tr)
+			choose := func(name string) { auto = false; setLayout(name) }
+			closePanes := func() { auto = false; wf.setOpen(false); tr.setOpen(false); scr.reset() }
 			if cur == "waterfall" || cur == "tree" { // a pane covers the graph: it owns the keys
 				switch k {
 				case "tab":
-					setLayout(nextLayout(cur))
+					choose(nextLayout(cur))
 				case "m":
-					setLayout("mycelium")
+					choose("mycelium")
 				case "w":
 					if cur == "waterfall" {
 						closePanes()
 					} else {
-						setLayout("waterfall")
+						choose("waterfall")
 					}
 				case "t":
 					if cur == "tree" {
 						closePanes()
 					} else {
-						setLayout("tree")
+						choose("tree")
 					}
 				case "esc":
 					closePanes()
@@ -385,16 +422,16 @@ loop:
 			}
 			switch k {
 			case "tab":
-				setLayout(nextLayout(cur))
+				choose(nextLayout(cur))
 				continue
 			case "m":
-				setLayout(map[bool]string{true: "layers", false: "mycelium"}[cur == "mycelium"])
+				choose(map[bool]string{true: "layers", false: "mycelium"}[cur == "mycelium"])
 				continue
 			case "w":
-				setLayout("waterfall")
+				choose("waterfall")
 				continue
 			case "t":
-				setLayout("tree")
+				choose("tree")
 				continue
 			}
 			if v.groupKey(k) {
@@ -410,23 +447,18 @@ loop:
 				back = b
 				break loop
 			}
+		case <-winch: // the terminal says its size changed: re-measure now, not at the next tick
+			resized()
 		case <-sizeT.C:
-			if nw, nh := termSize(); nw != w || nh != h {
-				w, h = nw, nh
-				scr.reset()
-			}
+			resized()
 		case now := <-frameT.C:
 			dt := now.Sub(last).Seconds()
 			last = now
-			frame := v.frame(w, h, dt) // always advanced, so the graph is current when the waterfall closes
-			switch {
-			case wf.isOpen():
-				frame = wf.frame(g.Slug, w, h, "tab next layout · w back to the graph · "+waterfallKeys)
-			case tr.isOpen():
-				frame = tr.frame(v, stats.get(), g.Slug, w, h, "tab next layout · t back to the graph · arrows/jk scroll · q quit")
-			}
-			if out := scr.diff(frame); out != "" {
+			if out := scr.diff(watchFrame(v, wf, tr, stats.get(), g.Slug, w, h, dt)); out != "" {
 				os.Stdout.WriteString(out)
+			}
+			if status != nil {
+				status.write(watchStatus(g.ID, v, needs, lastRead.Load()))
 			}
 			if at, ok := v.completed(); ok && !*stayP && (d == nil || d.planned.Load()) && time.Since(at) > 6*time.Second {
 				break loop
@@ -437,6 +469,29 @@ loop:
 	wg.Wait()
 	restore()
 	return back
+}
+
+// Footers of the panes as the watch view draws them.
+const (
+	waterfallFooter = "tab next layout · w back to the graph · " + waterfallKeys
+	treeFooter      = "tab next layout · t back to the graph · arrows/jk scroll · q quit"
+)
+
+// watchFrame is one frame of the watch view at w by h: the line asking for
+// room when the terminal is under tinyCols by tinyRows, else the open pane
+// over the graph, else the graph.
+func watchFrame(v *view, wf *waterfallPane, tr *treePane, st *graphStats, slug string, w, h int, dt float64) string {
+	if tooSmall(w, h) {
+		return tinyFrame(w, h)
+	}
+	frame := v.frame(w, h, dt) // always advanced, so the graph is current when a pane closes
+	switch {
+	case wf.isOpen():
+		frame = wf.frame(slug, w, h, waterfallFooter)
+	case tr.isOpen():
+		frame = tr.frame(v, st, slug, w, h, treeFooter)
+	}
+	return frame
 }
 
 // watchExit says whether k leaves the watch view and, if so, whether it goes
@@ -453,64 +508,6 @@ func watchExit(k string, picker bool) (leave, back bool) {
 		return true, false
 	}
 	return false, false
-}
-
-// termSize asks stty, so the command needs nothing outside the standard
-// library. Falls back to 100×32.
-func termSize() (int, int) {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	if out, err := cmd.Output(); err == nil {
-		if f := strings.Fields(string(out)); len(f) == 2 {
-			h, _ := strconv.Atoi(f[0])
-			w, _ := strconv.Atoi(f[1])
-			if w > 20 && h > 10 {
-				return w, h
-			}
-		}
-	}
-	return 100, 32
-}
-
-// minCols and minRows are the smallest terminal the watch view draws for.
-const (
-	minCols = 80
-	minRows = 24
-)
-
-// watchTermProblem says why the watch view must not draw, or "" when it may.
-// size reports the terminal's real size and ok=false when it cannot be read, in
-// which case the size check is skipped rather than guessed.
-func watchTermProblem(stdoutTTY, noColor, dumb bool, size func() (w, h int, ok bool)) string {
-	switch {
-	case !stdoutTTY:
-		return "graphwatch: the watch view draws on a terminal and stdout is not one; use a command such as `graphwatch graphs` for text output"
-	case noColor:
-		return "graphwatch: the watch view is drawn in colour and cannot run with NO_COLOR or --no-color; use a command such as `graphwatch graphs --no-color`"
-	case dumb:
-		return "graphwatch: the watch view needs cursor control and TERM=dumb has none; use a command such as `graphwatch graphs`"
-	}
-	if w, h, ok := size(); ok && (w < minCols || h < minRows) {
-		return fmt.Sprintf("graphwatch needs a terminal of at least %dx%d (this one is %dx%d)", minCols, minRows, w, h)
-	}
-	return ""
-}
-
-// termSizeRaw is the terminal's actual size, with no fallback.
-func termSizeRaw() (w, h int, ok bool) {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err != nil {
-		return 0, 0, false
-	}
-	f := strings.Fields(string(out))
-	if len(f) != 2 {
-		return 0, 0, false
-	}
-	h, _ = strconv.Atoi(f[0])
-	w, _ = strconv.Atoi(f[1])
-	return w, h, w > 0 && h > 0
 }
 
 func envOr(k, d string) string {

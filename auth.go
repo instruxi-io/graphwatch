@@ -32,6 +32,29 @@ func (k apiKey) headers(context.Context, bool) (map[string]string, error) {
 	return map[string]string{"X-API-Key": string(k)}, nil
 }
 
+// keyFile is --api-key-file. It is read at start and read again when fresh
+// headers are asked for (after a 401, or a stream closed with
+// credential_expired), so a key replaced in the file is picked up without a
+// restart. A file that cannot be read then, or is empty, keeps the old key.
+type keyFile struct {
+	path string
+	mu   sync.Mutex
+	key  string
+}
+
+func (k *keyFile) headers(_ context.Context, fresh bool) (map[string]string, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if fresh {
+		if b, err := os.ReadFile(k.path); err == nil {
+			if s := strings.TrimSpace(string(b)); s != "" {
+				k.key = s
+			}
+		}
+	}
+	return map[string]string{"X-API-Key": k.key}, nil
+}
+
 // helper runs a command that prints the auth headers as a JSON object, e.g.
 // the enforcer plugin's bin/enforcer-headers.mjs, which reads the OAuth
 // session /enforcer:login saved in ~/.enforcer/credentials.json and refreshes
@@ -241,7 +264,7 @@ func resolveAuth(env envLookup, home string, flags authFlags) (credential, authI
 		if key == "" {
 			return nil, info, fmt.Errorf("--api-key-file %s is empty", flags.apiKeyFile)
 		}
-		return done(apiKey(key), "--api-key-file")
+		return done(&keyFile{path: flags.apiKeyFile, key: key}, "--api-key-file")
 	}
 	if redirected && enfKeyHere {
 		return done(apiKey(enfKey), "ENFORCER_API_KEY")

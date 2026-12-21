@@ -86,7 +86,11 @@ gh attestation verify graphwatch-darwin-arm64 --repo instruxi-io/graphwatch
 
 ## What it draws
 
-- **layers** (default): prerequisites sit above what they unblock, ordered by a
+- **auto** (default): the layered picture on a terminal of 80 by 24 or more,
+  the tree below that, and it follows the terminal as it is resized (a split
+  pane, a window dragged smaller). A layout key (`tab`, `m`, `w`, `t`) picks a
+  layout for good; auto stops following the size from then on.
+- **layers** (`--layout layers`): prerequisites sit above what they unblock, ordered by a
   Sugiyama barycenter pass. Nodes are dots shaded by `work_state`. Work shows as
   heat: a pulse travels down an edge into a node when its run starts and out
   when it finishes, and everything cools when the plan goes quiet.
@@ -159,10 +163,11 @@ cells are written each frame.
 | `--stay` | false | keep watching after the plan completes |
 | `--fps` | 15 | frames per second (only changed cells are sent) |
 | `--motion` | events | `events`: motion follows graph events and a quiet graph stops drawing; `continuous`: running nodes pulse |
-| `--layout` | layers | `layers`, `mycelium`, `waterfall` or `tree` |
+| `--layout` | auto | `auto` (layers at 80 by 24 and up, the tree below that, following the terminal's size), `layers`, `mycelium`, `waterfall` or `tree` |
 | `--condense` | 8 | layered view: draw each connected group of at least this many finished nodes as one `◆` node; `0` draws every node (see [condensing](#watch-view-condensing-finished-work)) |
 | `--read-only` | false | write nothing: the watch view drops its answer key (`a`) and has no writer; `n` still lists what needs you |
 | `--no-bell` | false | do not ring the terminal bell (`\a`) when a new item needs you |
+| `--status-file` | | write a small JSON summary of what is drawn to this file whenever it changes (see [Status file](#status-file)) |
 | `--no-overlays` | false | plain header: drop the epoch, held and work_state counts, open review count, recruiting demand and stream cursor |
 | `--base` | `$GRAPH_BASE_URL`, `$ENFORCER_BASE_URL`, the saved `base_url`, or `https://api.instruxi.dev` | API origin (see [Server and credentials](#server-and-credentials)) |
 | `--api-key-file` | | read the API key from this file |
@@ -177,13 +182,62 @@ cells are written each frame.
 | `--watch` | `inbox`: re-read every N seconds (1 or more) and print only changes, `+` for a new item and `-` for one that is gone; cannot be combined with `--json` |
 | `--kind` | `inbox`: `review`, `gate` (ready or held by its decision) or `held` (a held step with no review item) lists only that kind; any other value exits 2 |
 
-The watch view draws on a terminal of at least 80x24. On a smaller one, with
-stdout redirected, with `NO_COLOR` set or with `TERM=dumb` it prints one line to
-stderr and exits 2 instead of drawing. `graphwatch --version` (or `graphwatch
+The watch view draws on a terminal of any size and never exits because one is
+small: `auto` draws the tree below 80 by 24, and under 40 by 10, where nothing is
+readable, it draws one line (`needs at least 40 by 10`) and goes back to the
+picture as soon as the terminal is big enough. With stdout redirected, with
+`NO_COLOR` set or with `TERM=dumb` it prints one line to stderr and exits 2
+instead of drawing. `graphwatch --version` (or `graphwatch
 version`) prints the version; a release build sets it with
 `-ldflags "-X main.version=<version>"`, and a plain build prints `dev`. An
 unknown first word, such as `graphwatch bogus`, prints the command list and
 exits 2.
+
+### Terminal size and signals
+
+The size is read again at once when the terminal sends its window-change
+signal (SIGWINCH), and once a second in any case (Windows has no such
+signal). Ctrl-C, SIGINT and SIGTERM end the view as `q` does. SIGHUP, which a
+terminal sends when it closes and a multiplexer such as Herdr when it closes a
+pane or stops (twice, a few tens of milliseconds apart), does the same: the
+terminal is put back (main screen, cursor shown, colours and any mouse
+reporting reset) and graphwatch exits 0. A second SIGHUP during that is
+ignored.
+
+The stream (`GET /graphs/{id}/stream`) reconnects on its own. A `closed` frame
+is acted on: `access_revoked` stops the stream (the view keeps polling),
+`credential_expired` reads the credential again (a helper refreshes it, an
+`--api-key-file` is read again) before reconnecting, and the frame's `retry`
+is waited for. A connection that lasted under five seconds does not reset the
+back-off (1 s, doubling to 15 s), so a server that keeps closing at once is
+asked less and less often. The header says `live` again on the first frame
+after a reconnect.
+
+### Status file
+
+`--status-file <path>` writes one JSON object to `<path>` whenever what the
+watch view draws changes, and not otherwise (not every frame, not on a
+keepalive). The write is atomic: a temporary file in the same directory,
+renamed over the old one, so a reader never sees half a file. Nothing in it is
+specific to one reader: a tmux status line can read it as well as a
+multiplexer's plugin.
+
+```json
+{"graph":"<graph id>","needs_you":4,"running":1,"done":1,"total":8,"state":"needs_you","updated_at":"2026-12-21T10:00:02Z"}
+```
+
+- `needs_you` is the length of the needs-you list, the badge's number (`n`
+  opens the list).
+- `running`, `done` and `total` count steps as the picture draws them; the
+  dispatcher's lease is not a step. `done` counts finished steps (done or
+  cancelled); a step over its cap or held is not counted as running.
+- `state` is the first of these that holds: `offline` (the last read of the
+  graph failed), `needs_you` (the list is not empty), `running` (a step is
+  running), `done` (every step is finished), else `idle`.
+- `updated_at` is when the content last changed, in UTC.
+
+The file is first written once the graph has been read (or failed to be). It is
+left in place when graphwatch exits; `updated_at` says how old it is.
 
 ## Commands
 

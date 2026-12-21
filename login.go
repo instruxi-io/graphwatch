@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -850,7 +849,7 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "graphwatch:", err)
 		return exitUsage
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
 	defer cancel()
 	var in io.Reader
 	if isTerminal(os.Stdin) {

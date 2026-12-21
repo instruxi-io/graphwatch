@@ -133,25 +133,32 @@ func runLocalDemo(ctx context.Context, v *view, workers, fps int, stay bool) {
 	v.link = "offline"
 	v.apply(d.ns, d.es)
 
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?25l\x1b[2J")
-	restore := func() { os.Stdout.WriteString("\x1b[0m\x1b[?25h\x1b[?1049l") }
+	os.Stdout.WriteString(altOn)
+	restore := func() { os.Stdout.WriteString(altOff) }
 	defer restore()
 	w, h := termSize()
 	sizeT := time.NewTicker(time.Second)
 	defer sizeT.Stop()
 	frameT := time.NewTicker(time.Second / time.Duration(max(fps, 1)))
 	defer frameT.Stop()
-	last := time.Now()
+	winch, stopWinch := resizeSignals()
+	defer stopWinch()
 	var scr screen
+	resized := func() {
+		if nw, nh := termSize(); nw != w || nh != h {
+			w, h = nw, nh
+			scr.reset()
+		}
+	}
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-winch:
+			resized()
 		case <-sizeT.C:
-			if nw, nh := termSize(); nw != w || nh != h {
-				w, h = nw, nh
-				scr.reset()
-			}
+			resized()
 		case now := <-frameT.C:
 			if evs, changed := d.step(now); changed {
 				v.apply(d.ns, d.es)
@@ -161,7 +168,11 @@ func runLocalDemo(ctx context.Context, v *view, workers, fps int, stay bool) {
 			}
 			dt := now.Sub(last).Seconds()
 			last = now
-			if out := scr.diff(v.frame(w, h, dt)); out != "" {
+			frame := tinyFrame(w, h)
+			if !tooSmall(w, h) {
+				frame = v.frame(w, h, dt)
+			}
+			if out := scr.diff(frame); out != "" {
 				os.Stdout.WriteString(out)
 			}
 			if at, ok := v.completed(); ok && !stay && time.Since(at) > 6*time.Second {

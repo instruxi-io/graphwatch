@@ -1,0 +1,44 @@
+=== 60x20 (auto: tree) ===
+fx  tree  8 nodes  1 done  2 steps  dispatcher: fixture-host|
+run time and tokens: not loaded                             |
+● done  ◐ running  ◎ ready  ○ waiting  ◉ failed  ◈ review  ◇|
+       node          state                                  |
+       step 1 · 1/5 done                                    |
+●      prep          done                                   |
+│ ◫    hold_gate     held                                   |
+│ │ ◈  flaky         review                                 |
+│ │ ▲  capped        over cap                               |
+│ │ ◐  work          running                                |
+│ │ │  step 2 · 0/3 done                                    |
+◇ │ │  ship_gate     decide                                 |
+  ○ │  after_hold    waiting                                |
+    ○  later         waiting                                |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+tab next layout · t back to the graph · arrows/jk scroll · …|
+=== 40x12 (auto: tree) ===
+fx  tree  8 nodes  1 done  2 steps  disp|
+run time and tokens: not loaded         |
+● done  ◐ running  ◎ ready  ○ waiting  ◉|
+       node          state              |
+       step 1 · 1/5 done                |
+●      prep          done               |
+│ ◫    hold_gate     held               |
+│ │ ◈  flaky         review             |
+│ │ ▲  capped        over cap           |
+│ │ ◐  work          running            |
+│ │    step 2 · 0/3 done                |
+tab next layout · t back to the graph ·…|
+=== 39x9 (auto: too small) ===
+needs at least 40 by 10 (now 39x9)     |
+                                       |
+                                       |
+                                       |
+                                       |
+                                       |
+                                       |
+                                       |
+                                       |
