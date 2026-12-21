@@ -223,7 +223,7 @@ func TestInboxKindGateHidesReviewItems(t *testing.T) {
 func TestInboxKindBadValueExitsTwo(t *testing.T) {
 	f := newFakeAPI(t, inboxRoutes())
 	out, errOut, code := runCLI(t, f, "inbox", "g1", "--kind", "bogus")
-	if code != 2 || !strings.Contains(errOut, "--kind must be review or gate") || out != "" {
+	if code != 2 || !strings.Contains(errOut, "--kind must be review, gate or held") || out != "" {
 		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
 	}
 }
@@ -249,9 +249,8 @@ func TestInboxJSONCarriesKind(t *testing.T) {
 // second empty read adds nothing, and an arrival prints one + line.
 func TestInboxWatchEmptyPrintsNothingNeedsYouOnce(t *testing.T) {
 	f := newFakeAPI(t, map[string]any{
-		"/graphs/g1/review": []map[string]any{},
-		"/graphs/g1/nodes":  []map[string]any{},
-		"/graphs/g1/edges":  []map[string]any{},
+		"/graphs/g1/review":   []map[string]any{},
+		"/graphs/g1/frontier": fakeEnvelope{"data": []any{}, "held": []any{}},
 	})
 	var out, errb bytes.Buffer
 	env := &cliEnv{client: newClient(f.URL, apiKey("test-key")), out: &out, errOut: &errb}
@@ -358,7 +357,9 @@ func TestResolveServerInvalidActionPrintsKind(t *testing.T) {
 func TestInboxShowsActionsPerKind(t *testing.T) {
 	f := newFakeAPI(t, inboxRoutes())
 	out, _, _ := runCLI(t, f, "inbox", "g1")
-	if !strings.Contains(out, "ACTIONS") || !strings.Contains(out, "approve|reject|rejudge") {
+	// verdict_pending takes approve or reject (the hosted table); the row
+	// here lists no actions of its own.
+	if !strings.Contains(out, "ACTIONS") || !strings.Contains(out, "approve|reject\n") {
 		t.Errorf("no actions shown:\n%s", out)
 	}
 }

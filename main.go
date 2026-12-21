@@ -68,7 +68,7 @@ func defineWatchFlags(fs *flag.FlagSet) *watchFlags {
 	fs.BoolVar(&watchReadOnly, "read-only", false, "write nothing: hide the answer keys (a) so the watch view only reads; the needs-you panel (n) still lists")
 	fs.BoolVar(&watchNoBell, "no-bell", false, "do not ring the terminal bell when a new item needs you")
 	fs.IntVar(&watchCondense, "condense", defaultCondense, "layered view: draw each connected group of at least this many finished nodes as one node (enter opens it, x folds it, X folds every opened group, c toggles); 0 draws every node")
-	fs.BoolVar(&noOverlays, "no-overlays", false, "plain header: no epoch, work_state counts, review holds, recruiting or stream cursor")
+	fs.BoolVar(&noOverlays, "no-overlays", false, "plain header: no epoch, held or work_state counts, review count, recruiting or stream cursor")
 	// The table commands' global flags are accepted so a script can pass one set
 	// of flags to every form; the watch view says what it does with each.
 	o.noColor = fs.Bool("no-color", false, "the watch view needs colour and refuses to draw without it (NO_COLOR is also respected)")
@@ -245,7 +245,13 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	if !watchNoBell {
 		ring = bellWriter(os.Stdout)
 	}
-	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring)
+	// The header's held and review counts come from the same read as the
+	// badge, so "needs you" and "held" cannot disagree with the panel.
+	var onRead func(inboxRead)
+	if ov != nil {
+		onRead = ov.needs
+	}
+	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring, onRead)
 	// The waterfall: w swaps the graph for the timeline. It reads only while open.
 	stats := &statsBox{}
 	wf := &waterfallPane{open: watchPane == "waterfall", stats: stats}

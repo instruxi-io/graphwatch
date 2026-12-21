@@ -12,17 +12,32 @@ func fullState() headerState {
 	rec := &recruitingInfo{}
 	rec.Recruiting.Open, rec.Recruiting.Audience, rec.Recruiting.MaxParallel = true, "workspace", 3
 	return headerState{
-		Counts: map[string]int{"looking_for_work": 4, "claimed": 2, "looking_for_validation": 1, "held": 0},
-		Review: ip(0), Epoch: ip(2), Epochs: ip(2), Recruiting: rec, Stream: "live", Cursor: "1235@snap",
+		Counts: map[string]int{"looking_for_work": 4, "claimed": 2, "looking_for_validation": 1, "finished": 0},
+		Held:   ip(3), Review: ip(0), Epoch: ip(2), Epochs: ip(2), Recruiting: rec, Stream: "live", Cursor: "1235@snap",
 	}
 }
 
 func TestHeaderLineSegments(t *testing.T) {
 	line := headerLine(fullState(), 400)
-	for _, want := range []string{"epoch 2", "4 looking for work", "2 claimed", "1 looking for validation", "0 held", "recruiting workspace (max 3)", "live seq 1235"} {
+	for _, want := range []string{"epoch 2", "3 held · 4 looking for work · 2 claimed · 1 looking for validation", "recruiting workspace (max 3)", "live seq 1235"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("%q missing from %q", want, line)
 		}
+	}
+	// A count the server did not send is not drawn, nor is a zero; a state
+	// graphwatch has not heard of is drawn in the server's words.
+	if strings.Contains(line, "finished") || strings.Contains(line, "arbitration") {
+		t.Errorf("unsent or zero count drawn: %q", line)
+	}
+	s0 := fullState()
+	s0.Counts = map[string]int{"claimed": 1, "brand_new_state": 2}
+	if l := headerLine(s0, 400); !strings.Contains(l, "3 held · 1 claimed · 2 brand new state") {
+		t.Errorf("unknown state: %q", l)
+	}
+	// No held list from the server: no held count, unless the summary sent one.
+	s0.Held, s0.Counts = nil, map[string]int{"claimed": 1}
+	if l := headerLine(s0, 400); strings.Contains(l, "held") {
+		t.Errorf("held drawn without a held list: %q", l)
 	}
 	s := fullState()
 	s.Epochs = ip(5)
@@ -77,7 +92,7 @@ func TestHeaderDegradesOnFetchError(t *testing.T) {
 	o := &overlays{}
 	o.refresh(context.Background(), c, "g1")
 	st := o.snapshot()
-	if st.Counts["claimed"] != 2 || st.Review != nil || st.Recruiting != nil {
+	if st.Counts["claimed"] != 2 || st.Review != nil || st.Held != nil || st.Recruiting != nil {
 		t.Fatalf("state %+v", st)
 	}
 	l := headerLine(st, 400)

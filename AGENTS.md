@@ -48,6 +48,18 @@ and say so in the commit.
    with it in exactly the cases that matter (reclaims, verifying, held).
 3. **Every event means refetch.** The stream is a clock, not a data source. Its
    frames are thin; the viewers invalidate and re-read `/nodes` and `/edges`.
+   A keepalive (`:`) is not an event: it re-reads nothing.
+   **What needs a person is the server's list, read once** (`collectInbox`,
+   `cmd_inbox.go`): open review rows with each row's own `actions`, the gates
+   on `GET /frontier`, its `held` entries (`gate_held` is decided again; any
+   other with no review row is shown with no action). Every count of it is its
+   length. Work it out locally only when the server sends no `held` list
+   (absent, not empty) or answers `409 graph_not_acyclic` (a graph in mode
+   `graph` has no frontier), and say so on screen. Never offer a guessed action:
+   a kind with no row actions and no table entry is answered in the app.
+   The kind table (`kindActions`) is checked against `testdata/dagspec`, a
+   copy of enforcer-dag's `spec/statuses.json`; refresh it with
+   `scripts/sync-dagspec.sh <enforcer-dag checkout> [commit]`, never by hand.
 4. **Watch mode writes only when a person answers: an explicit keystroke and a
    y/N confirm, through the same calls as attend. `--read-only` makes it write
    nothing.** (graphwatch's watch view: `a`, then `y`, through `sendAnswer`.)

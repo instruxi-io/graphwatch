@@ -647,15 +647,6 @@ func (v *view) frame(w, h int, dt float64) string {
 	if !plain {
 		line := headerLine(v.ov.snapshot(), w-2)
 		c.put(1, 1, line, rgb{200, 206, 222}, false)
-		if i := strings.Index(line, "HELD "); i >= 0 {
-			badge := line[i:]
-			if j := strings.Index(badge, " "); j >= 0 {
-				if k := strings.Index(badge[j+1:], " "); k >= 0 {
-					badge = badge[:j+1+k]
-				}
-			}
-			c.put(1+len([]rune(line[:i])), 1, badge, rgb{235, 64, 52}, true)
-		}
 	}
 	for _, s := range []struct {
 		k, g string

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The watch view answers what needs you: the same items `attend` lists, the
@@ -27,6 +28,7 @@ var (
 type needsYou struct {
 	mu    sync.Mutex
 	items []inboxEntry
+	local bool // the last read was worked out here (no held list from the server)
 	known bool
 	seen  map[string]bool
 }
@@ -34,22 +36,34 @@ type needsYou struct {
 func needsKey(e inboxEntry) string { return e.Type + ":" + e.ID }
 
 // update stores a fresh read and returns how many of its items this session
-// has not seen before. An item that leaves and comes back is not new.
-func (n *needsYou) update(entries []inboxEntry) int {
+// has not seen before. An item that leaves and comes back is not new. The
+// first read is the baseline: what already waits when the view opens is on
+// the screen, so it rings nothing.
+func (n *needsYou) update(read inboxRead) int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.seen == nil {
 		n.seen = map[string]bool{}
 	}
 	fresh := 0
-	for _, e := range entries {
+	for _, e := range read.Entries {
 		if k := needsKey(e); !n.seen[k] {
 			n.seen[k] = true
 			fresh++
 		}
 	}
-	n.items, n.known = entries, true
+	if !n.known {
+		fresh = 0
+	}
+	n.items, n.local, n.known = read.Entries, read.Local, true
 	return fresh
+}
+
+// isLocal reports whether the last read was worked out here.
+func (n *needsYou) isLocal() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.local
 }
 
 // snapshot returns the items and whether any read has succeeded yet.
@@ -59,16 +73,34 @@ func (n *needsYou) snapshot() ([]inboxEntry, bool) {
 	return append([]inboxEntry(nil), n.items...), n.known
 }
 
+// needsMinGap is the least time between two needs-you reads: a burst of
+// stream events is one read, not one per event. A variable for tests.
+var needsMinGap = time.Second
+
 // startNeeds re-reads the inbox through collectInbox (attend's source) on the
-// shared poll and, through the returned poke, on stream events. ring is called
-// once per newly arrived item; nil rings nothing (--no-bell).
-func startNeeds(ctx context.Context, c *client, graphID string, n *needsYou, tick <-chan struct{}, ring func()) (poke func()) {
+// shared poll and, through the returned poke, on stream events, at most once
+// per needsMinGap. ring is called once per newly arrived item; nil rings
+// nothing (--no-bell). onRead, when set, sees every successful read (the
+// header's held and review counts come from it).
+func startNeeds(ctx context.Context, c *client, graphID string, n *needsYou, tick <-chan struct{}, ring func(), onRead func(inboxRead)) (poke func()) {
 	kick := make(chan struct{}, 1)
 	go func() {
+		var last time.Time
 		for {
-			if entries, err := collectInbox(ctx, c, graphID); err == nil {
-				for i := n.update(entries); i > 0 && ring != nil; i-- {
+			if wait := needsMinGap - time.Since(last); !last.IsZero() && wait > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+			}
+			last = time.Now()
+			if read, err := collectInbox(ctx, c, graphID); err == nil {
+				for i := n.update(read); i > 0 && ring != nil; i-- {
 					ring()
+				}
+				if onRead != nil {
+					onRead(read)
 				}
 			}
 			select {
@@ -104,11 +136,13 @@ type askState struct {
 	mode     askMode
 	readOnly bool
 	graph    string
-	cursor   int        // panel row
-	item     inboxEntry // the item being answered
-	choices  []string
-	choice   int
-	text     string
+	cursor   int // panel row
+	// localNote marks a list worked out here, not read from the server.
+	localNote string
+	item      inboxEntry // the item being answered
+	choices   []string
+	choice    int
+	text      string
 }
 
 // askEffect is what a key asks the loop to do beyond the state change.
@@ -120,18 +154,21 @@ type askEffect struct {
 }
 
 // choicesFor is what can be picked for an item: a gate's own options, else
-// approve/reject; a review item's actions as attend shows them.
+// approve/reject (what decide takes on a gate that lists none); a review
+// item's actions as inbox and attend show them. A review item of a kind
+// graphwatch does not know, and a held step with no review item, offer
+// nothing: a guessed word would only be refused by the server.
 func choicesFor(e inboxEntry) []string {
-	if e.Type == "gate" {
+	switch e.Type {
+	case "gate":
 		if len(e.Options) > 0 {
 			return e.Options
 		}
 		return []string{"approve", "reject"}
+	case "review":
+		return e.Actions
 	}
-	if a := actionsForKind(e.Item); len(a) > 0 {
-		return a
-	}
-	return []string{"approve", "reject"}
+	return nil
 }
 
 // textPrompt names what the text step asks for, and whether it may be empty.
@@ -149,7 +186,12 @@ func textPrompt(action string) (string, bool) {
 
 // startAnswer opens the pick step for e, or says why it cannot.
 func startAnswer(s askState, e inboxEntry) (askState, askEffect) {
-	s.mode, s.item, s.choices, s.choice, s.text = askPick, e, choicesFor(e), 0, ""
+	choices := choicesFor(e)
+	if len(choices) == 0 {
+		s.mode = askClosed
+		return s, askEffect{say: itemLabel(e) + ": " + inAppNote}
+	}
+	s.mode, s.item, s.choices, s.choice, s.text = askPick, e, choices, 0, ""
 	return s, askEffect{}
 }
 
@@ -295,7 +337,7 @@ func askLines(s askState, items []inboxEntry, width int) []string {
 		if !s.readOnly {
 			hint = "↑↓ select · enter go to node · a answer · n/esc close"
 		}
-		out = append(out, fmt.Sprintf("needs you: %d   %s", len(items), hint))
+		out = append(out, fmt.Sprintf("needs you: %d%s   %s", len(items), s.localNote, hint))
 		if len(items) == 0 {
 			out = append(out, "  nothing needs you")
 		}
@@ -349,8 +391,11 @@ func askLines(s askState, items []inboxEntry, width int) []string {
 }
 
 func itemLabel(e inboxEntry) string {
-	if e.Type == "gate" {
+	switch e.Type {
+	case "gate":
 		return "gate " + clean(e.Node)
+	case "held":
+		return "held " + clean(e.Node)
 	}
 	return clean(e.Item) + " on " + clean(e.Node)
 }
@@ -408,6 +453,9 @@ func (a *asker) lines(width int) []string {
 	a.mu.Lock()
 	st := a.st
 	a.mu.Unlock()
+	if a.needs.isLocal() {
+		st.localNote = " (worked out locally)"
+	}
 	return askLines(st, items, width)
 }
 

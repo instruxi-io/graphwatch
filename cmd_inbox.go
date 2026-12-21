@@ -12,9 +12,9 @@ import (
 )
 
 func init() {
-	register("inbox", "list everything that needs a person: open review items and ready gates: inbox <graph> [--json] [--watch secs] [--kind review|gate]", runInbox)
+	register("inbox", "list everything that needs a person: open review items, gates to decide and held steps: inbox <graph> [--json] [--watch secs] [--kind review|gate|held]", runInbox)
 	commandNotes["inbox"] = "  --watch secs\n    \tre-read every secs seconds (a whole number, 1 or more) and print only changes: + for a new item, - for one that is gone; not valid with --json\n" +
-		"  --kind review|gate\n    \tlist only open review items or only ready gates; any other value exits 2\n"
+		"  --kind review|gate|held\n    \tlist only open review items, only gates to decide (ready or held by their decision), or only held steps with no review item; any other value exits 2\n"
 	register("resolve", "answer a review item (a write): resolve <graph> <item> <action> [--note text] [--into id] [--text reply] [--profile id]", runResolve)
 	commandFlags["resolve"] = func(fs *flag.FlagSet) {
 		fs.String("note", "", "why; required for override")
@@ -25,7 +25,7 @@ func init() {
 }
 
 const (
-	inboxUsage = "usage: graphwatch inbox <graph> [--json] [--watch secs] [--kind review|gate]"
+	inboxUsage = "usage: graphwatch inbox <graph> [--json] [--watch secs] [--kind review|gate|held]"
 )
 
 const resolveUsage = "usage: graphwatch resolve <graph> <item> <action> [--note text] [--into id] [--text reply] [--profile id]"
@@ -39,21 +39,31 @@ actions, by review item kind (the service decides; a wrong word prints its 400):
   uncertain outputs          dismiss
   decided validations        override (--note required)
   exhausted rejections       retry, approve
+  blocked landings           retry
   a2a input required         reply --text <answer>, fail
   undecided routes           approve --profile <id>, reject
+  steps over their cap       continue, split
+  graphs over budget         continue, dismiss (Graph Watch Lite)
+an item's own row says which of these resolve it now when the server lists them (inbox shows them)
 `
 
 // inboxEntry is one line of the inbox, shaped for both the table and --json.
 type inboxEntry struct {
-	Type    string   `json:"type"`                // "review" or "gate"
-	ID      string   `json:"id"`                  // review item id, or gate node id
-	Kind    string   `json:"kind"`                // same as Type: "review" or "gate"
+	Type    string   `json:"type"`                // "review", "gate" or "held"
+	ID      string   `json:"id"`                  // review item id, or the gate's or held node's id
+	Kind    string   `json:"kind"`                // same as Type
 	Item    string   `json:"item_kind,omitempty"` // the review item's own kind, e.g. verdict_pending
 	Node    string   `json:"node"`
 	Title   string   `json:"title,omitempty"`
 	Detail  string   `json:"detail,omitempty"`
 	Options []string `json:"options,omitempty"`
-	Age     string   `json:"age"`
+	// Actions are what resolves a review item: the row's own, else its
+	// kind's; empty for a kind graphwatch does not know.
+	Actions []string `json:"actions,omitempty"`
+	// Why is the frontier's reason a node is held: gate_held on a gate held
+	// by its decision, needs_review or over_cap on a "held" entry.
+	Why string `json:"held_why,omitempty"`
+	Age string `json:"age"`
 }
 
 // verdictDetail summarises the vote tally and the weakest criterion when the
@@ -87,44 +97,170 @@ func truncate(s string, n int) string {
 	return string(r[:n-1]) + "..."
 }
 
-// collectInbox reads the open review items and the ready gates once. attend
-// calls it on every refresh, so the listing and the follower cannot disagree.
-func collectInbox(ctx context.Context, c *client, graphID string) ([]inboxEntry, error) {
+// inboxRead is one read of what needs a person (plan section 5.2): every open
+// review row, every gate on the frontier, every held gate, and every other
+// held node that has no open review row. Its length is the number shown
+// everywhere: the inbox, attend, the watch view's badge, panel and header.
+type inboxRead struct {
+	Entries []inboxEntry
+	// Local is true when the server gave no held list (an older server, one
+	// that does not serve the frontier, or a graph that is not a dag, which has
+	// no frontier): the ready gates were then worked out here from statuses
+	// and edges, and held gates cannot be seen. LocalWhy says which.
+	Local    bool
+	LocalWhy string
+	// Held is the length of the frontier's held list; -1 when Local.
+	Held int
+	// Review is how many entries are open review rows.
+	Review int
+}
+
+// Why a list was worked out here (inboxRead.LocalWhy).
+const (
+	localNoHeld = "this server sends no held list"
+	localNotDag = "this graph is not a dag and has no frontier"
+)
+
+// localNote is the footer that says the list was not the server's.
+func localNote(r inboxRead) string {
+	return "worked out locally: " + r.LocalWhy + ", so a gate held by its decision is not shown"
+}
+
+// collectInbox reads what needs a person once. attend, the inbox and the watch
+// view all call it, so they cannot disagree. Reads only.
+func collectInbox(ctx context.Context, c *client, graphID string) (inboxRead, error) {
 	items, err := c.reviewItems(ctx, graphID)
 	if err != nil {
-		return nil, err
+		return inboxRead{}, err
 	}
+	fr, err := c.frontier(ctx, graphID)
+	why := localNoHeld
+	switch {
+	case err == nil, frontierMissing(err):
+	case frontierNotAcyclic(err):
+		why = localNotDag
+	default:
+		return inboxRead{}, err
+	}
+	if err != nil || !fr.HeldSent {
+		return collectLocal(ctx, c, graphID, items, why)
+	}
+	read := inboxRead{Held: len(fr.Held)}
+	keys := map[string]string{}
+	for _, n := range fr.Data {
+		keys[n.ID] = n.Key
+	}
+	for _, h := range fr.Held {
+		keys[h.NodeID] = h.Key
+	}
+	reviewed := map[string]bool{} // nodes with an open review row
+	for _, it := range items {
+		if !it.open() {
+			continue
+		}
+		reviewed[it.NodeID] = true
+		read.Entries = append(read.Entries, reviewEntry(it, keys))
+	}
+	read.Review = len(read.Entries)
+	listed := map[string]bool{}
+	for _, n := range fr.Data {
+		if n.Type == "gate" && !listed[n.ID] {
+			listed[n.ID] = true
+			read.Entries = append(read.Entries, gateEntry(n, ""))
+		}
+	}
+	for _, h := range fr.Held {
+		if h.Why != "gate_held" || listed[h.NodeID] {
+			continue
+		}
+		listed[h.NodeID] = true
+		// The held list names the gate; its question and options are on the node.
+		n, err := c.nodeFull(ctx, graphID, h.NodeID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return inboxRead{}, err
+			}
+			n = apiNodeFull{ID: h.NodeID, Key: h.Key, Type: "gate"}
+		}
+		if n.Key == "" {
+			n.Key = h.Key
+		}
+		read.Entries = append(read.Entries, gateEntry(n, h.Why))
+	}
+	for _, h := range fr.Held {
+		if h.Why == "gate_held" || listed[h.NodeID] || reviewed[h.NodeID] {
+			continue
+		}
+		listed[h.NodeID] = true
+		read.Entries = append(read.Entries, inboxEntry{Type: "held", Kind: "held", ID: h.NodeID, Node: h.Key, Why: h.Why,
+			Detail: "held (" + h.Why + ") with no review item; " + inAppNote, Age: "-"})
+	}
+	return read, nil
+}
+
+// inAppNote is what an item graphwatch cannot answer says instead of actions.
+const inAppNote = "answer this one in the app, or update graphwatch"
+
+// collectLocal is the list for a server that sends no held list: the open
+// review rows and the gates worked out here from statuses and the graph's own
+// dependency edge type. why is the reason, for the footer.
+func collectLocal(ctx context.Context, c *client, graphID string, items []apiReviewItem, why string) (inboxRead, error) {
 	nodes, err := c.nodesFull(ctx, graphID)
 	if err != nil {
-		return nil, err
+		return inboxRead{}, err
 	}
 	edges, err := c.edges(ctx, graphID)
 	if err != nil {
-		return nil, err
+		return inboxRead{}, err
+	}
+	edgeType := "requires" // the server's default when a graph names none
+	if g, err := c.graph(ctx, graphID); err == nil && g.DependencyEdgeType != "" {
+		edgeType = g.DependencyEdgeType
 	}
 	keys := map[string]string{}
 	for _, n := range nodes {
 		keys[n.ID] = n.Key
 	}
-	var entries []inboxEntry
+	read := inboxRead{Local: true, LocalWhy: why, Held: -1}
 	for _, it := range items {
-		if !isOpenReview(it.State) {
-			continue
+		if it.open() {
+			read.Entries = append(read.Entries, reviewEntry(it, keys))
 		}
-		key := it.NodeKey
-		if key == "" {
-			key = keys[it.NodeID]
-		}
-		detail := verdictDetail(it.Verdict)
+	}
+	read.Review = len(read.Entries)
+	for _, g := range gatesAwaitingDecision(nodes, edges, edgeType) {
+		read.Entries = append(read.Entries, gateEntry(g, ""))
+	}
+	return read, nil
+}
+
+// reviewEntry is one open review row as the inbox shows it.
+func reviewEntry(it apiReviewItem, keys map[string]string) inboxEntry {
+	key := it.NodeKey
+	if key == "" {
+		key = keys[it.NodeID]
+	}
+	detail := verdictDetail(it.Verdict)
+	for _, d := range []string{it.Reason, it.Title, overCapReason(it)} {
 		if detail == "" {
-			detail = it.Reason
+			detail = d
 		}
-		entries = append(entries, inboxEntry{Type: "review", Kind: "review", ID: it.ID, Item: it.Kind, Node: key, Detail: detail, Age: age(it.CreatedAt)})
 	}
-	for _, g := range gatesAwaitingDecision(nodes, edges) {
-		entries = append(entries, inboxEntry{Type: "gate", Kind: "gate", ID: g.ID, Node: g.Key, Title: g.Title, Options: gateOptions(g), Age: "-"})
+	return inboxEntry{Type: "review", Kind: "review", ID: it.ID, Item: it.Kind, Node: key, Title: it.Title, Detail: detail,
+		Actions: actionsFor(it), Age: age(it.CreatedAt)}
+}
+
+func overCapReason(it apiReviewItem) string {
+	if it.OverCap == nil {
+		return ""
 	}
-	return entries, nil
+	return it.OverCap.Reason
+}
+
+// gateEntry is a gate a person decides: one on the frontier, or one held by
+// its decision (why gate_held), which is decided again the same way.
+func gateEntry(n apiNodeFull, why string) inboxEntry {
+	return inboxEntry{Type: "gate", Kind: "gate", ID: n.ID, Node: n.Key, Title: n.Title, Options: gateOptions(n), Why: why, Age: "-"}
 }
 
 func runInbox(ctx context.Context, env *cliEnv, args []string) int {
@@ -142,14 +278,14 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		if name == "--kind" || name == "-kind" {
 			if !hasVal {
 				if i+1 >= len(args) {
-					fmt.Fprintln(env.errOut, "--kind must be review or gate")
+					fmt.Fprintln(env.errOut, "--kind must be review, gate or held")
 					return exitUsage
 				}
 				i++
 				val = args[i]
 			}
-			if val != "review" && val != "gate" {
-				fmt.Fprintln(env.errOut, "--kind must be review or gate")
+			if val != "review" && val != "gate" && val != "held" {
+				fmt.Fprintln(env.errOut, "--kind must be review, gate or held")
 				return exitUsage
 			}
 			kind = val
@@ -183,7 +319,8 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		return exitUsage
 	}
 	graphID := pos[0]
-	entries, err := collectInbox(ctx, env.client, graphID)
+	read, err := collectInbox(ctx, env.client, graphID)
+	entries := read.Entries
 	if err != nil {
 		if graphNotFound(err) {
 			fmt.Fprintf(env.errOut, "graphwatch: no graph %s\n", graphID)
@@ -206,6 +343,9 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 	}
 	if len(entries) == 0 {
 		fmt.Fprintln(env.out, "nothing needs you")
+		if read.Local {
+			fmt.Fprintln(env.out, localNote(read))
+		}
 		if watch > 0 {
 			return watchInbox(ctx, env, graphID, kind, entries, watch)
 		}
@@ -216,18 +356,29 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		rows[i] = append([]string{fmt.Sprint(i + 1)}, inboxFields(e)...)
 	}
 	for i, e := range entries {
-		acts := ""
-		if e.Type == "review" {
-			acts = strings.Join(actionsForKind(e.Item), "|")
-		}
-		rows[i] = append(rows[i], acts)
+		rows[i] = append(rows[i], clean(entryActions(e)))
 	}
 	env.table([]string{"#", "KIND", "ID", "NODE", "AGE", "DETAIL", "ACTIONS"}, rows)
-	fmt.Fprintln(env.out, "\nanswer a review item: graphwatch resolve <graph> <item> <action>  (actions are listed per item)\ndecide a gate:        graphwatch decide <graph> <node> <decision>")
+	fmt.Fprintln(env.out, "\nanswer a review item: graphwatch resolve <graph> <item> <action>  (actions are listed per item)\ndecide a gate:        graphwatch decide <graph> <node> <decision>  (a held gate is decided again)")
+	if read.Local {
+		fmt.Fprintln(env.out, localNote(read))
+	}
 	if watch > 0 {
 		return watchInbox(ctx, env, graphID, kind, entries, watch)
 	}
 	return exitOK
+}
+
+// entryActions is the ACTIONS cell: a review item's actions, "decide" for a
+// gate, and the pointer to the app for anything graphwatch cannot answer.
+func entryActions(e inboxEntry) string {
+	switch {
+	case e.Type == "gate":
+		return "decide"
+	case e.Type == "review" && len(e.Actions) > 0:
+		return strings.Join(e.Actions, "|")
+	}
+	return "in the app"
 }
 
 // filterKind keeps only entries of one kind; an empty kind keeps everything.
@@ -252,6 +403,9 @@ func inboxFields(e inboxEntry) []string {
 		if len(e.Options) > 0 {
 			detail += " [" + strings.Join(e.Options, " | ") + "]"
 		}
+		if e.Why == "gate_held" {
+			detail = strings.TrimSpace("held by its decision: decide again. " + detail)
+		}
 	}
 	id := e.ID
 	if e.Type == "review" {
@@ -271,8 +425,8 @@ func watchInbox(ctx context.Context, env *cliEnv, graphID, kind string, first []
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	fetch := func(ctx context.Context) ([]inboxEntry, error) {
-		entries, err := collectInbox(ctx, env.client, graphID)
-		entries = filterKind(entries, kind)
+		read, err := collectInbox(ctx, env.client, graphID)
+		entries := filterKind(read.Entries, kind)
 		if env.limit > 0 && len(entries) > env.limit {
 			entries = entries[:env.limit]
 		}
@@ -405,7 +559,11 @@ func runResolve(ctx context.Context, env *cliEnv, args []string) int {
 				if msg == "" {
 					msg = ae.msg
 				}
-				fmt.Fprintf(env.errOut, "graphwatch: 400 invalid_action: %s (item kind: %s; usually takes: %s)\n", msg, found.Kind, strings.Join(actionsForKind(found.Kind), "|"))
+				takes := strings.Join(actionsFor(*found), "|")
+				if takes == "" {
+					takes = "graphwatch does not know this kind; " + inAppNote
+				}
+				fmt.Fprintf(env.errOut, "graphwatch: 400 invalid_action: %s (item kind: %s; takes: %s)\n", msg, found.Kind, takes)
 				return exitRuntime
 			case ae.status == 403:
 				fmt.Fprintln(env.errOut, "you are not an arbitrator on this graph")
@@ -472,22 +630,46 @@ func orUnknown(s string) string {
 	return s
 }
 
-// kindActions is what the service accepts per review item kind. It is used
-// only to show and to document; graphwatch never refuses on it, because the
-// service answers 400 invalid_action for a wrong word.
+// kindActions is what each review kind accepts, for a row that does not list
+// its own actions (the hosted queue's rows never do). It is the hosted
+// service's whole validity table (enforcer-graph internal/review/review.go
+// actionsByKind) plus Graph Watch Lite's own graph_over_budget. Some kinds
+// take only part of their row at a given moment (verdict_unverified takes
+// approve or reject while its run holds the node, accept when it does not);
+// the server decides, and answers 400 invalid_action for a wrong word.
+// kinds_test.go checks this table against the shared spec in testdata/dagspec.
 var kindActions = map[string][]string{
-	"low_confidence_rejection": {"approve", "reject", "rejudge"},
-	"verdict_pending":          {"approve", "reject", "rejudge"},
-	"unverified_held":          {"approve", "reject", "rejudge"},
-	"verdict_rejected":         {"accept", "rejudge", "approve"},
-	"verdict_unverified":       {"accept", "rejudge", "approve"},
-	"validation_decided":       {"override"},
 	"observation_review":       {"keep", "merge", "discard"},
 	"contradiction":            {"keep_a", "keep_b", "keep_both"},
+	"verdict_rejected":         {"accept", "rejudge", "approve", "reject"},
+	"verdict_unverified":       {"accept", "rejudge", "approve", "reject"},
 	"output_uncertain":         {"dismiss"},
-	"rejections_exhausted":     {"retry", "approve"},
-	"a2a_input_required":       {"reply", "fail"},
+	"verdict_pending":          {"approve", "reject"},
+	"low_confidence_rejection": {"approve", "reject", "rejudge"},
 	"route_undecided":          {"approve", "reject"},
+	"rejections_exhausted":     {"retry", "approve"},
+	"landing_blocked":          {"retry"},
+	"a2a_input_required":       {"reply", "fail"},
+	"node_over_cap":            {"continue", "split"},
+	"graph_over_budget":        {"continue", "dismiss"}, // Graph Watch Lite only
 }
 
-func actionsForKind(kind string) []string { return kindActions[kind] }
+// actionsForKind is the table's row for a kind, nil for one it does not know.
+func actionsForKind(kind string) []string { return append([]string(nil), kindActions[kind]...) }
+
+// actionsFor is what resolves this item: the actions the row lists (Graph
+// Watch Lite lists those valid now), else its kind's from the table, else
+// nothing. Nothing is never filled with a guess: an item of an unknown kind
+// is answered in the app.
+func actionsFor(it apiReviewItem) []string {
+	var own []string
+	for _, a := range it.Actions {
+		if a != "" {
+			own = append(own, a)
+		}
+	}
+	if len(own) > 0 {
+		return own
+	}
+	return actionsForKind(it.Kind)
+}

@@ -148,7 +148,7 @@ cells are written each frame.
 | `--condense` | 8 | layered view: draw each connected group of at least this many finished nodes as one `◆` node; `0` draws every node (see [condensing](#watch-view-condensing-finished-work)) |
 | `--read-only` | false | write nothing: the watch view drops its answer key (`a`) and has no writer; `n` still lists what needs you |
 | `--no-bell` | false | do not ring the terminal bell (`\a`) when a new item needs you |
-| `--no-overlays` | false | plain header: drop the epoch, work_state counts, review holds, recruiting demand and stream cursor |
+| `--no-overlays` | false | plain header: drop the epoch, held and work_state counts, open review count, recruiting demand and stream cursor |
 | `--base` | `$GRAPH_BASE_URL`, `$ENFORCER_BASE_URL`, the saved `base_url`, or `https://api.instruxi.dev` | API origin (see [Server and credentials](#server-and-credentials)) |
 | `--api-key-file` | | read the API key from this file |
 | `--timeout` | 10s | per-request timeout; a request still waiting after 3 s prints `connecting to <host>...` to stderr |
@@ -160,7 +160,7 @@ cells are written each frame.
 | flag | meaning |
 |---|---|
 | `--watch` | `inbox`: re-read every N seconds (1 or more) and print only changes, `+` for a new item and `-` for one that is gone; cannot be combined with `--json` |
-| `--kind` | `inbox`: `review` or `gate` lists only that kind; any other value exits 2 |
+| `--kind` | `inbox`: `review`, `gate` (ready or held by its decision) or `held` (a held step with no review item) lists only that kind; any other value exits 2 |
 
 The watch view draws on a terminal of at least 80x24. On a smaller one, with
 stdout redirected, with `NO_COLOR` set or with `TERM=dumb` it prints one line to
@@ -190,7 +190,7 @@ move the cursor or clear your screen; `--json` output is untouched.
 | `graphwatch runs` | a node's runs and how they were judged; `runs show <graph> <node> <run>` (node by key or id, run by id or unique prefix; `--full` prints evidence in full) | `graphwatch runs <graph> <node>` |
 | `graphwatch review` | human review items holding a graph (`--open`, `--all`), then the gates awaiting a decision; `review show <graph> <item>` | `graphwatch review <graph>` |
 | `graphwatch decide` | record an arbitrator's decision on a gate node (`--note`, `--follow-up`, repeatable); prints the node's new status and the nodes it released | `graphwatch decide <graph> ship-gate ship --note "smoke passed"` |
-| `graphwatch inbox` | one numbered list of what needs a person: open review items (kind, item, node, age, vote tally and weakest criterion when the item carries them) and gates whose prerequisites are done; prints `nothing needs you` when empty | `graphwatch inbox <graph> [--watch secs] [--kind review|gate]` |
+| `graphwatch inbox` | one numbered list of what needs a person (see [What needs you](#what-needs-you)), each with the actions that answer it; prints `nothing needs you` when empty | `graphwatch inbox <graph> [--watch secs] [--kind review|gate|held]` |
 | `graphwatch resolve` | answer a review item with any action the service takes for its kind: `approve`, `reject`, `rejudge`, `accept`, `override`, `keep`, `merge`, `discard`, `keep_a`/`keep_b`/`keep_both`, `dismiss`, `retry`, `reply`, `fail`. Flags: `--note` (required for override), `--into` (merge target), `--text` (reply), `--profile` (approve an undecided route). graphwatch does not check the word against the kind: a wrong one prints the service's 400 and the item's kind. `inbox` and `attend` list each item's actions. Prints the node's new status and its dependents. Needs arbitrator rights | `graphwatch resolve <graph> run:3f9a rejudge`, `graphwatch resolve <graph> obs:12 merge --into obs:7` |
 | `graphwatch attend` | follow a graph and answer what needs you inline (see Attended mode); `--poll` sets the re-read interval in seconds, default 15 | `graphwatch attend <graph>` |
 | `graphwatch epochs` | replay history; `epochs show <graph> <epoch>` | `graphwatch epochs <graph>` |
@@ -299,14 +299,43 @@ design
 build
 ```
 
+## What needs you
+
+`inbox`, `attend`, the gate block of `review` and the watch view's badge,
+panel and header all read one list, and the number shown anywhere is its
+length. It is what the server says needs a person:
+
+1. every open review item, with the actions its row lists (Graph Watch Lite
+   lists the ones that resolve it now); a row that lists none (the hosted
+   service's) gets its kind's actions from graphwatch's table, which is
+   checked against the shared spec (`testdata/dagspec`, copied by
+   `scripts/sync-dagspec.sh`);
+2. every gate on the frontier (`GET /graphs/{id}/frontier`), answered with
+   `decide` and the gate's options;
+3. every gate in the frontier's `held` list with reason `gate_held`: a gate
+   held by its decision, decided again the same way;
+4. any other `held` entry (`needs_review`, `over_cap`) with no open review
+   item, shown as held with no action: answer it in the app.
+
+A review item of a kind graphwatch does not know, with no actions on its row,
+offers nothing ("answer this one in the app, or update graphwatch"): a
+guessed approve or reject would only be refused.
+
+A server that does not serve the frontier, sends no `held` list (an empty
+list is an answer; a missing one is an older server), or refuses a graph that
+is not a dag (mode `graph`: `409 graph_not_acyclic`, which both servers
+answer), gets the list worked out locally: open review items plus the gates
+whose status is active, failed or needs_review and whose prerequisites, by the
+graph's `dependency_edge_type`, are all done. The listing then says "worked out
+locally", and a gate held by its decision cannot be seen.
+
 ## Attended mode
 
 `graphwatch attend <graph>` prints the inbox (the same listing as `inbox`),
 then follows the graph's event stream and prints each new item as it appears,
 with a terminal bell (`\a`) and a status line such as `2 need you`. Any stream
-event triggers a re-read of the review list and the nodes. If the stream is
-refused or drops, it re-reads every `--poll` seconds (default 15) instead. A
-gate counts as ready when its prerequisites are all done.
+event (not a keepalive) triggers a re-read. If the stream is refused or drops,
+it re-reads every `--poll` seconds (default 15) instead.
 
 Input is one line at a time on stdin, so it needs no terminal mode and works the
 same on every platform:
@@ -395,8 +424,11 @@ Going to a node inside a group (from the needs-you panel, say) opens that
 group. A node that finishes joins its group on the next read. The mycelium
 view never condenses.
 
-The header shows the epoch, work_state counts, review holds, recruiting demand
-and the stream cursor. `--no-overlays` drops it back to a plain header.
+The header shows the epoch, how many steps are held (the length of the
+frontier's `held` list; left out when the server sends none), the work_state
+counts the server sent (a zero is left out), how many review items are open,
+recruiting demand and the stream cursor. `--no-overlays` drops it back to a
+plain header.
 
 On a graph with a loop the epoch segment reads `epoch 3 of 20 · 2 completed`:
 the epoch it is on, how many the loop is scheduled for (its `max_epochs`) and
@@ -408,11 +440,12 @@ not count, and the current epoch counts once the graph has nothing left to do
 
 ## Watch view: what needs you
 
-The top line carries a `needs you: N` badge, read from the same inbox as
-`graphwatch inbox` and `attend` (open review items and ready gates) and re-read
-on every stream event and on the poll. Each item that is new to the session
-rings the terminal bell once; a refresh that finds the same items rings
-nothing. `--no-bell` silences it.
+The top line carries a `needs you: N` badge, read from the same list as
+`graphwatch inbox` and `attend` ([What needs you](#what-needs-you)) and re-read
+on stream events, at most once a second, and on the poll. The first read is
+the baseline and rings nothing; after that each item that is new to the
+session rings the terminal bell once, and a refresh that finds the same items
+rings nothing. `--no-bell` silences it.
 
 | key | action |
 |---|---|
@@ -420,7 +453,7 @@ nothing. `--no-bell` silences it.
 | `up` / `k`, `down` / `j` | in the panel: move the cursor |
 | `enter` | in the panel: move the graph selection to the item's node |
 | `a` | answer the item under the panel cursor, or the item on the selected node |
-| `1`-`9`, arrows, `enter` | choose a gate's decision (its `options`, else approve/reject) or a review item's action (the ones `attend` shows) |
+| `1`-`9`, arrows, `enter` | choose a gate's decision (its `options`, else approve/reject) or a review item's action (the ones `inbox` and `attend` show); an item with none says to answer it in the app |
 | text, `backspace`, `enter` | the note (optional; required for `override`), or the merge target / reply text |
 | `y` | on the confirm screen: send it. Any other key cancels and writes nothing |
 | `esc` | cancel the answer, or close the panel |

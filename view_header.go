@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,25 +14,64 @@ import (
 // means that part is unknown (never fetched, or its last fetch failed) and its
 // segment is simply left out.
 type headerState struct {
-	Counts     map[string]int // by_work_state of the summary
-	Review     *int           // open review items: they need a person, they hold nothing (held is Counts["held"])
-	Epoch      *int           // current epoch
-	Epochs     *int           // epochs so far; Epoch of Epochs when replayed
-	Completed  *int           // epochs that ran to the end (a manual reset is not one)
-	Scheduled  *int           // the loop's max_epochs; nil when there is no cap
-	Looping    bool           // the graph has a loop
+	Counts map[string]int // by_work_state of the summary, as sent: a state the server did not send is not shown
+	// Held is the length of the frontier's held list (what nothing can run
+	// until a person answers); nil when the server sends no held list.
+	Held       *int
+	Review     *int // open review items: they need a person; most hold nothing
+	Epoch      *int // current epoch
+	Epochs     *int // epochs so far; Epoch of Epochs when replayed
+	Completed  *int // epochs that ran to the end (a manual reset is not one)
+	Scheduled  *int // the loop's max_epochs; nil when there is no cap
+	Looping    bool // the graph has a loop
 	Recruiting *recruitingInfo
 	Stream     string // live | reconnecting | reset | "" (unknown)
 	Cursor     string // last frame id, seq@snapshot
 }
 
-// headerCountOrder is the work_states the header names, in order; the labels
-// are the server's words.
-var headerCountOrder = []struct{ key, label string }{
-	{"looking_for_work", "looking for work"},
-	{"claimed", "claimed"},
-	{"looking_for_validation", "looking for validation"},
-	{"held", "held"},
+// headerCountOrder is the order the header names the work_states in; a state
+// not listed here follows, alphabetically. The labels are the server's words
+// with spaces.
+var headerCountOrder = []string{
+	"looking_for_work", "claimed", "looking_for_validation", "looking_for_arbitration", "not_yet_available", "finished",
+}
+
+// countParts is the held count and the work_state counts the server sent,
+// held first so a narrow header keeps it. A zero is left out: it says
+// nothing and costs width. The summary's own "held" (if a server sends one)
+// is shown only when the frontier gave no held list.
+func countParts(s headerState) []string {
+	var parts []string
+	if s.Held != nil {
+		parts = append(parts, fmt.Sprintf("%d held", *s.Held))
+	}
+	keys := make([]string, 0, len(s.Counts))
+	for k := range s.Counts {
+		if k == "held" && s.Held != nil {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	rank := func(k string) int {
+		for i, o := range headerCountOrder {
+			if o == k {
+				return i
+			}
+		}
+		return len(headerCountOrder)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if ri, rj := rank(keys[i]), rank(keys[j]); ri != rj {
+			return ri < rj
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys {
+		if n := s.Counts[k]; n != 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, strings.ReplaceAll(k, "_", " ")))
+		}
+	}
+	return parts
 }
 
 // cursorSeq is the seq part of a seq@snapshot cursor.
@@ -60,16 +100,12 @@ func headerLine(s headerState, width int) string {
 		}
 		segs = append(segs, seg)
 	}
-	if s.Counts != nil {
-		var parts []string
-		for _, c := range headerCountOrder {
-			parts = append(parts, fmt.Sprintf("%d %s", s.Counts[c.key], c.label))
-		}
+	if parts := countParts(s); len(parts) > 0 {
 		segs = append(segs, strings.Join(parts, " · "))
 	}
 	if s.Review != nil {
-		// Not "held": the server's held count is the work_state segment above.
-		// Most review items (observation dedupe, contradictions) block nothing.
+		// Not "held": held is the frontier's count above. Most review items
+		// (observation dedupe, contradictions) block nothing.
 		segs = append(segs, strconv.Itoa(*s.Review)+" to review")
 	}
 	if r := s.Recruiting; r != nil {
@@ -164,22 +200,26 @@ func completedEpochs(es []apiEpoch, g apiGraph) int {
 	return n
 }
 
-// refresh re-reads every segment; each failure clears only its own segment.
-// All reads are GETs.
+// needs takes the held and review counts from a needs-you read (startNeeds),
+// the same read the badge and the panel show.
+func (o *overlays) needs(r inboxRead) {
+	o.set(func(s *headerState) {
+		review := r.Review
+		s.Review = &review
+		s.Held = nil
+		if !r.Local {
+			held := r.Held
+			s.Held = &held
+		}
+	})
+}
+
+// refresh re-reads every segment but held and review (needs sets those); each
+// failure clears only its own segment. All reads are GETs.
 func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
 	counts, err := c.workStateCounts(ctx, graphID)
 	if err != nil {
 		counts = nil
-	}
-	var review *int
-	if items, err := c.reviewItems(ctx, graphID); err == nil {
-		n := 0
-		for _, it := range items {
-			if isOpenReview(it.State) {
-				n++
-			}
-		}
-		review = &n
 	}
 	var epoch, epochs, completed, scheduled *int
 	var looping bool
@@ -209,7 +249,7 @@ func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
 		rec = &r
 	}
 	o.set(func(s *headerState) {
-		s.Counts, s.Review, s.Epoch, s.Epochs, s.Recruiting = counts, review, epoch, epochs, rec
+		s.Counts, s.Epoch, s.Epochs, s.Recruiting = counts, epoch, epochs, rec
 		s.Completed, s.Scheduled, s.Looping = completed, scheduled, looping
 	})
 }
