@@ -17,6 +17,9 @@ type headerState struct {
 	Review     *int           // open review items: they need a person, they hold nothing (held is Counts["held"])
 	Epoch      *int           // current epoch
 	Epochs     *int           // epochs so far; Epoch of Epochs when replayed
+	Completed  *int           // epochs that ran to the end (a manual reset is not one)
+	Scheduled  *int           // the loop's max_epochs; nil when there is no cap
+	Looping    bool           // the graph has a loop
 	Recruiting *recruitingInfo
 	Stream     string // live | reconnecting | reset | "" (unknown)
 	Cursor     string // last frame id, seq@snapshot
@@ -42,11 +45,20 @@ func cursorSeq(cur string) string {
 func headerLine(s headerState, width int) string {
 	var segs []string
 	if s.Epoch != nil {
-		if s.Epochs != nil && *s.Epochs > *s.Epoch {
-			segs = append(segs, fmt.Sprintf("epoch %d of %d", *s.Epoch, *s.Epochs))
-		} else {
-			segs = append(segs, fmt.Sprintf("epoch %d", *s.Epoch))
+		seg := fmt.Sprintf("epoch %d", *s.Epoch)
+		switch {
+		case s.Scheduled != nil: // a capped loop: where it is, of how many it will run
+			seg += fmt.Sprintf(" of %d", *s.Scheduled)
+		case s.Epochs != nil && *s.Epochs > *s.Epoch: // replaying an older epoch
+			seg += fmt.Sprintf(" of %d", *s.Epochs)
 		}
+		if s.Completed != nil && (s.Scheduled != nil || s.Looping || *s.Completed > 0) {
+			seg += fmt.Sprintf(" · %d completed", *s.Completed)
+		}
+		if s.Looping && s.Scheduled == nil {
+			seg += " · looping, no cap"
+		}
+		segs = append(segs, seg)
 	}
 	if s.Counts != nil {
 		var parts []string
@@ -127,6 +139,31 @@ func (o *overlays) link(status string) {
 	})
 }
 
+// completedEpochs counts the epochs that ran to the end. An epoch also ends
+// when someone resets the graph by hand, and that is not a completion, so an
+// ended epoch counts only when every one of its nodes was done or the loop
+// itself started the next one (start_reason loop_completion). The current
+// epoch counts once a terminal graph has nothing left to do (it sits in its
+// cooldown, or it was the last one scheduled).
+func completedEpochs(es []apiEpoch, g apiGraph) int {
+	byNum := map[int]apiEpoch{}
+	for _, e := range es {
+		byNum[e.Epoch] = e
+	}
+	n := 0
+	for _, e := range es {
+		switch {
+		case e.Current:
+			if g.Lifecycle == "terminal" && g.Idle {
+				n++
+			}
+		case e.Stats.Nodes > 0 && e.Stats.Done >= e.Stats.Nodes, byNum[e.Epoch+1].StartReason == "loop_completion":
+			n++
+		}
+	}
+	return n
+}
+
 // refresh re-reads every segment; each failure clears only its own segment.
 // All reads are GETs.
 func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
@@ -144,7 +181,12 @@ func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
 		}
 		review = &n
 	}
-	var epoch, epochs *int
+	var epoch, epochs, completed, scheduled *int
+	var looping bool
+	g, gerr := c.graph(ctx, graphID)
+	if gerr == nil && g.Loop != nil && g.Loop.On != "" {
+		looping, scheduled = true, g.Loop.MaxEpochs
+	}
 	if es, err := c.epochs(ctx, graphID); err == nil && len(es) > 0 {
 		hi, cur := 0, 0
 		for _, e := range es {
@@ -157,6 +199,10 @@ func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
 			cur = hi
 		}
 		epoch, epochs = &cur, &hi
+		if gerr == nil {
+			n := completedEpochs(es, g)
+			completed = &n
+		}
 	}
 	var rec *recruitingInfo
 	if r, err := c.recruiting(ctx, graphID); err == nil {
@@ -164,6 +210,7 @@ func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
 	}
 	o.set(func(s *headerState) {
 		s.Counts, s.Review, s.Epoch, s.Epochs, s.Recruiting = counts, review, epoch, epochs, rec
+		s.Completed, s.Scheduled, s.Looping = completed, scheduled, looping
 	})
 }
 
