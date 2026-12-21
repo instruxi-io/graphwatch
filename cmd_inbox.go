@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +37,8 @@ const resolveUsage = "usage: graphwatch resolve <graph> <item> <action> [--note 
 
 // resolveHelp groups the kinds by the words they take. Display only: the
 // service decides what is valid and answers 400 invalid_action otherwise.
+// A row that lists its own actions is the exception: a word it does not list
+// is refused here, and a row that lists none is refused for any word.
 const resolveHelp = `
 actions, by review item kind (the service decides; a wrong word prints its 400):
   judge holds and verdicts   approve, reject, accept, rejudge (ask the judges again)
@@ -61,8 +65,9 @@ type inboxEntry struct {
 	Title   string   `json:"title,omitempty"`
 	Detail  string   `json:"detail,omitempty"`
 	Options []string `json:"options,omitempty"`
-	// Actions are what resolves a review item: the row's own, else its
-	// kind's; empty for a kind graphwatch does not know.
+	// Actions are what resolves a review item (actionsFor): the row's own,
+	// else its kind's. nil is a kind graphwatch does not know; non-nil and
+	// empty is a row that lists none, which nothing resolves now.
 	Actions []string `json:"actions,omitempty"`
 	// Why is the frontier's reason a node is held: gate_held on a gate held
 	// by its decision, needs_review or over_cap on a "held" entry.
@@ -390,13 +395,16 @@ func firstEntries(entries []inboxEntry, limit int) []inboxEntry {
 }
 
 // entryActions is the ACTIONS cell: a review item's actions, "decide" for a
-// gate, and the pointer to the app for anything graphwatch cannot answer.
+// gate, and the pointer to the app for anything graphwatch cannot answer (or
+// that nothing resolves now).
 func entryActions(e inboxEntry) string {
 	switch {
 	case e.Type == "gate":
 		return "decide"
 	case e.Type == "review" && len(e.Actions) > 0:
 		return strings.Join(e.Actions, "|")
+	case e.nothingResolves():
+		return "none now: in the app"
 	}
 	return "in the app"
 }
@@ -595,6 +603,10 @@ func runResolve(ctx context.Context, env *cliEnv, args []string) int {
 	if found == nil {
 		return code
 	}
+	if msg := listRefusal(graphID, *found, action, *into != ""); msg != "" {
+		fmt.Fprintf(env.errOut, "graphwatch: %s\n", msg)
+		return exitUsage
+	}
 	if action == "continue" {
 		if (found.Kind == kindOverCap && rs.TokenBudget != nil) || (found.Kind == kindOverBudget && (rs.MaxTurns != nil || rs.MaxUSD != nil)) {
 			fmt.Fprintf(env.errOut, "graphwatch: %s is a %s item; %s\n", clean(found.ID), found.Kind, raiseUsage(found.Kind))
@@ -735,19 +747,86 @@ var kindActions = map[string][]string{
 // actionsForKind is the table's row for a kind, nil for one it does not know.
 func actionsForKind(kind string) []string { return append([]string(nil), kindActions[kind]...) }
 
-// actionsFor is what resolves this item: the actions the row lists (Graph
-// Watch Lite lists those valid now), else its kind's from the table, else
-// nothing. Nothing is never filled with a guess: an item of an unknown kind
-// is answered in the app.
+// actionsFor is what resolves this item, by one rule everywhere actions are
+// picked, printed or checked:
+//
+//   - a row that lists actions (the field is there, whatever it holds) says
+//     what resolves it as it stands, and that is all graphwatch offers: its
+//     non-blank words, or an empty, non-nil list when it has none, meaning
+//     "nothing resolves this now". Never the kind's table: the service would
+//     refuse the table's verbs;
+//   - a row with no actions field (an older server, the hosted queue before it
+//     lists them) gets its kind's row of the table, else nothing (nil): an
+//     item of an unknown kind is never filled with a guess and is answered in
+//     the app.
+//
+// The difference between the two empties is nil against non-nil, kept by the
+// decoder (apiReviewItem.Actions), here, and in inboxEntry.Actions.
 func actionsFor(it apiReviewItem) []string {
-	var own []string
+	if !it.listsActions() {
+		return actionsForKind(it.Kind)
+	}
+	own := []string{}
 	for _, a := range it.Actions {
-		if a != "" {
+		if strings.TrimSpace(a) != "" {
 			own = append(own, a)
 		}
 	}
-	if len(own) > 0 {
-		return own
+	return own
+}
+
+// nothingResolves is true for an item whose row lists no action: the service
+// says nothing resolves it as it stands. It is not an unknown kind (nil
+// actions), which graphwatch simply cannot answer.
+func (it apiReviewItem) nothingResolves() bool {
+	return it.listsActions() && len(actionsFor(it)) == 0
+}
+
+// nothingResolves is the same fact on an inbox entry (a review row only).
+func (e inboxEntry) nothingResolves() bool {
+	return e.Type == "review" && e.Actions != nil && len(e.Actions) == 0
+}
+
+// nothingNote is what a row that lists no action says where its actions would
+// be. Unlike inAppNote it does not suggest updating graphwatch: waiting is the
+// answer until the row lists something.
+const nothingNote = "nothing resolves this one as it stands now: look at it in the app"
+
+// MarshalJSON keeps an empty actions list on a review row: omitempty would
+// drop it, and "nothing resolves this" must not read as an unknown kind (no
+// field). A review row with no list (nil) still omits the field.
+func (e inboxEntry) MarshalJSON() ([]byte, error) {
+	type plain inboxEntry // without the method, so it does not call itself
+	out := struct {
+		plain
+		Actions *[]string `json:"actions,omitempty"` // shadows plain's
+	}{plain: plain(e)}
+	if e.Actions != nil {
+		out.Actions = &e.Actions
 	}
-	return actionsForKind(it.Kind)
+	return json.Marshal(out)
+}
+
+// listRefusal is the sentence that stops a resolve before anything is sent, or
+// "" when the row lets the word through. A row with no actions field lets
+// every word through (the service decides, as it always has). A row that lists
+// actions is the service's own answer to "what resolves this now": an empty
+// one is refused whatever the word, another is refused for a word it does not
+// list. The one exception is merge with --into, which the service takes on an
+// observation_review item whose row leaves merge out (its list leaves merge
+// out until the suspected original is a live observation; an explicit target
+// does not need one).
+func listRefusal(graph string, it apiReviewItem, action string, hasInto bool) string {
+	if !it.listsActions() {
+		return ""
+	}
+	own := actionsFor(it)
+	switch {
+	case len(own) == 0:
+		return fmt.Sprintf("nothing resolves %s (%s) as it stands now: its row lists no action.\n  Look at it in the app; graphwatch inbox %s lists it with actions once something does.",
+			clean(it.ID), clean(it.Kind), clean(graph))
+	case slices.Contains(own, action), action == "merge" && hasInto:
+		return ""
+	}
+	return fmt.Sprintf("%s does not resolve %s (%s) as it stands now: its row lists %s.", clean(action), clean(it.ID), clean(it.Kind), clean(strings.Join(own, "|")))
 }

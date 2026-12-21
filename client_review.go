@@ -19,9 +19,13 @@ type apiReviewItem struct {
 	State     string         `json:"state"`
 	Reason    string         `json:"reason"`
 	CreatedAt time.Time      `json:"created_at"`
-	// Title and Actions are Graph Watch Lite's: the question in plain words
-	// and the actions that resolve the item as it stands now. The hosted
-	// queue sends neither, so actionsFor falls back to the kind's table.
+	// Title and Actions say the question in plain words and the actions that
+	// resolve the item as it stands now. Graph Watch Lite sends them, and so
+	// does the hosted queue once it is deployed. A field that is there and
+	// empty (a non-nil, empty list) means nothing resolves the item now; a
+	// field that is not there (nil: an older server, or null) means "use the
+	// table for the kind" (actionsFor). Decode only into this field and keep
+	// the difference: do not copy it through append or a conversion.
 	Title   string   `json:"title"`
 	Actions []string `json:"actions"`
 	// OverCap is set on a node_over_cap item; its reason is the detail a
@@ -32,6 +36,11 @@ type apiReviewItem struct {
 	OverBudget *apiOverBudget  `json:"over_budget"`
 	Raw        json.RawMessage `json:"-"`
 }
+
+// listsActions is true when the row carries an actions list at all, even an
+// empty one: the service has said what resolves the item, and a table must
+// not answer for it.
+func (it apiReviewItem) listsActions() bool { return it.Actions != nil }
 
 // open is the one test for an open review item, used by every view: the
 // inbox, attend, the watch view's panel and header, and the inspector.
