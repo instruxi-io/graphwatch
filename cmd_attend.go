@@ -24,6 +24,9 @@ const attendUsage = "usage: graphwatch attend [--poll secs] <graph>"
 const attendHelp = `<n> <action> [note...]   answer review item n with any action its kind takes (shown beside it);
                         override needs a note; merge <id>, reply <text>, approve profile=<id> take a value
                         e.g. 2 rejudge | 3 keep | 3 merge <obs-id> | 4 dismiss | 5 retry | 6 reply <text>
+<n> continue <cap> [note...]            a step over its cap: 120 raises the turn cap, $10 the dollar cap, both with
+                        120 $10 (the current cap and usage are shown beside the item); an epoch over the token
+                        budget takes the new budget: 7 continue 500000
 <n> decide <decision> [note...]         decide gate n
 list                                    show what needs you
 help                                    this text
@@ -189,7 +192,10 @@ func printAttendItem(w io.Writer, n int, e inboxEntry) {
 	if acts == "" {
 		acts = inAppNote
 	}
-	fmt.Fprintf(w, "  %d  %s  %s  %s  %s  [%s]\n", n, inboxFields(e)[0], clean(e.Node), e.Age, clean(e.Detail), clean(acts))
+	fmt.Fprintf(w, "  %d  %s  %s  %s  %s  [%s]\n", n, clean(kindLabel(e)), clean(e.Node), e.Age, clean(e.Detail), clean(acts))
+	if e.Cap != "" {
+		fmt.Fprintf(w, "       %s\n", clean(e.Cap))
+	}
 }
 
 // attendLine runs one line of input and reports false when the person quit.
@@ -245,6 +251,29 @@ func attendLine(ctx context.Context, env *cliEnv, graphID, line string, current 
 			a.Value, a.Note = rest[0], strings.Join(rest[1:], " ")
 		case "reply":
 			a.Value, a.Note = strings.Join(rest, " "), ""
+		case "continue":
+			// A step over its cap, or an epoch over its budget, needs the
+			// raised limit; the words after it are the note.
+			if item.Item == kindOverCap || item.Item == kindOverBudget {
+				raise, note, err := leadingRaise(item.Item, rest)
+				if err == nil && raise.empty() {
+					err = fmt.Errorf("%d continue needs a limit: %s", n, raisePrompt(item.Item))
+				}
+				if err != nil {
+					fmt.Fprintln(env.errOut, err)
+					return true
+				}
+				a.Raise, a.Note = raise, strings.Join(note, " ")
+			}
+		case "approve":
+			if item.Item == kindRouteUndecided {
+				profile, note, ok := leadingProfile(rest)
+				if !ok {
+					fmt.Fprintf(env.errOut, "approve on a route_undecided item needs the profile: %d approve profile=<id> [note...]\n", n)
+					return true
+				}
+				a.Value, a.Note = profile, strings.Join(note, " ")
+			}
 		}
 		sendAnswer(ctx, env, a)
 	case item.Type == "gate" && f[1] == "decide":
@@ -273,13 +302,16 @@ func attendLine(ctx context.Context, env *cliEnv, graphID, line string, current 
 
 // answer is one person's answer to one needs-you item. For a gate Action is
 // the decision; for a review item it is the action, and Value carries what
-// merge (the target observation) and reply (the text) take.
+// merge (the target observation), reply (the text) and approve on a
+// route_undecided item (the profile id) take.
 type answer struct {
 	Graph  string
 	Item   inboxEntry
 	Action string
 	Value  string
 	Note   string
+	// Raise is the limit a continue raises (node_over_cap, graph_over_budget).
+	Raise raise
 }
 
 // sendAnswer records an answer through runDecide or runResolve, the code
@@ -295,6 +327,20 @@ func sendAnswer(ctx context.Context, env *cliEnv, a answer) int {
 		args = append(args, "--into", a.Value)
 	case "reply":
 		args = append(args, "--text", a.Value)
+	case "approve":
+		if a.Item.Item == kindRouteUndecided {
+			args = append(args, "--profile", a.Value)
+		}
+	case "continue":
+		if a.Raise.MaxTurns != nil {
+			args = append(args, "--max-turns", strconv.FormatInt(*a.Raise.MaxTurns, 10))
+		}
+		if a.Raise.MaxUSD != nil {
+			args = append(args, "--max-usd", formatFloat(*a.Raise.MaxUSD))
+		}
+		if a.Raise.TokenBudget != nil {
+			args = append(args, "--token-budget", strconv.FormatInt(*a.Raise.TokenBudget, 10))
+		}
 	}
 	return runResolve(ctx, noteEnv(env, a.Note), args)
 }

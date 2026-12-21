@@ -15,12 +15,15 @@ func init() {
 	register("inbox", "list everything that needs a person: open review items, gates to decide and held steps: inbox <graph> [--json] [--watch secs] [--kind review|gate|held]", runInbox)
 	commandNotes["inbox"] = "  --watch secs\n    \tre-read every secs seconds (a whole number, 1 or more) and print only changes: + for a new item, - for one that is gone; not valid with --json\n" +
 		"  --kind review|gate|held\n    \tlist only open review items, only gates to decide (ready or held by their decision), or only held steps with no review item; any other value exits 2\n"
-	register("resolve", "answer a review item (a write): resolve <graph> <item> <action> [--note text] [--into id] [--text reply] [--profile id]", runResolve)
+	register("resolve", "answer a review item (a write): resolve <graph> <item> <action> [--note text] [--into id] [--text reply] [--profile id] [--max-turns n] [--max-usd x] [--token-budget n]", runResolve)
 	commandFlags["resolve"] = func(fs *flag.FlagSet) {
 		fs.String("note", "", "why; required for override")
 		fs.String("into", "", "merge: the observation to merge into")
 		fs.String("text", "", "reply: the answer text")
-		fs.String("profile", "", "approve on route_undecided: the profile id")
+		fs.String("profile", "", "approve on route_undecided: the profile id (the hosted service's)")
+		fs.String("max-turns", "", "continue on a step over its cap: the raised turn cap, a whole number of 1 or more")
+		fs.String("max-usd", "", "continue on a step over its cap: the raised dollar cap, above 0")
+		fs.String("token-budget", "", "continue on a graph over its token budget (Graph Watch Lite): the new budget, above the tokens used")
 	}
 }
 
@@ -28,7 +31,7 @@ const (
 	inboxUsage = "usage: graphwatch inbox <graph> [--json] [--watch secs] [--kind review|gate|held]"
 )
 
-const resolveUsage = "usage: graphwatch resolve <graph> <item> <action> [--note text] [--into id] [--text reply] [--profile id]"
+const resolveUsage = "usage: graphwatch resolve <graph> <item> <action> [--note text] [--into id] [--text reply] [--profile id] [--max-turns n] [--max-usd x] [--token-budget n]"
 
 // resolveHelp groups the kinds by the words they take. Display only: the
 // service decides what is valid and answers 400 invalid_action otherwise.
@@ -42,9 +45,10 @@ actions, by review item kind (the service decides; a wrong word prints its 400):
   blocked landings           retry
   a2a input required         reply --text <answer>, fail
   undecided routes           approve --profile <id>, reject
-  steps over their cap       continue, split
-  graphs over budget         continue, dismiss (Graph Watch Lite)
+  steps over their cap       continue --max-turns <n> and/or --max-usd <usd>, split
+  graphs over budget         continue --token-budget <n>, dismiss (Graph Watch Lite)
 an item's own row says which of these resolve it now when the server lists them (inbox shows them)
+<item> is the id inbox shows, a unique prefix of at least 4 characters of it (with or without the kind in front), or the whole id
 `
 
 // inboxEntry is one line of the inbox, shaped for both the table and --json.
@@ -63,6 +67,9 @@ type inboxEntry struct {
 	// Why is the frontier's reason a node is held: gate_held on a gate held
 	// by its decision, needs_review or over_cap on a "held" entry.
 	Why string `json:"held_why,omitempty"`
+	// Cap is the limit an over-cap or over-budget item went over and what was
+	// used against it, in one line, so a person sees it before raising it.
+	Cap string `json:"cap,omitempty"`
 	Age string `json:"age"`
 }
 
@@ -250,7 +257,7 @@ func reviewEntry(it apiReviewItem, keys map[string]string) inboxEntry {
 		}
 	}
 	return inboxEntry{Type: "review", Kind: "review", ID: it.ID, Item: it.Kind, Node: key, Title: it.Title, Detail: detail,
-		Actions: actionsFor(it), Age: age(it.CreatedAt)}
+		Actions: actionsFor(it), Cap: capSummary(it), Age: age(it.CreatedAt)}
 }
 
 func overCapReason(it apiReviewItem) string {
@@ -331,10 +338,11 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		}
 		return reportError(env.errOut, err)
 	}
-	entries = filterKind(entries, kind)
-	if env.limit > 0 && len(entries) > env.limit {
-		entries = entries[:env.limit]
-	}
+	// Ids read as the shortest prefix unique among every row of this list, not
+	// only among the rows --limit leaves, so one shown never fits a row that
+	// was cut.
+	all := filterKind(entries, kind)
+	entries = firstEntries(all, env.limit)
 	if env.json {
 		if entries == nil {
 			entries = []inboxEntry{}
@@ -350,13 +358,14 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 			fmt.Fprintln(env.out, localNote(read))
 		}
 		if watch > 0 {
-			return watchInbox(ctx, env, graphID, kind, entries, watch)
+			return watchInbox(ctx, env, graphID, kind, all, watch)
 		}
 		return exitOK
 	}
 	rows := make([][]string, len(entries))
+	ids := inboxIDs(all)
 	for i, e := range entries {
-		rows[i] = append([]string{fmt.Sprint(i + 1)}, inboxFields(e)...)
+		rows[i] = append([]string{fmt.Sprint(i + 1)}, inboxFields(e, ids[i])...)
 	}
 	for i, e := range entries {
 		rows[i] = append(rows[i], clean(entryActions(e)))
@@ -367,9 +376,17 @@ func runInbox(ctx context.Context, env *cliEnv, args []string) int {
 		fmt.Fprintln(env.out, localNote(read))
 	}
 	if watch > 0 {
-		return watchInbox(ctx, env, graphID, kind, entries, watch)
+		return watchInbox(ctx, env, graphID, kind, all, watch)
 	}
 	return exitOK
+}
+
+// firstEntries is the first limit entries, or all of them when limit is 0.
+func firstEntries(entries []inboxEntry, limit int) []inboxEntry {
+	if limit > 0 && len(entries) > limit {
+		return entries[:limit]
+	}
+	return entries
 }
 
 // entryActions is the ACTIONS cell: a review item's actions, "decide" for a
@@ -398,8 +415,24 @@ func filterKind(entries []inboxEntry, kind string) []inboxEntry {
 	return out
 }
 
-// inboxFields is the KIND, ID, NODE, AGE and DETAIL columns of one entry.
-func inboxFields(e inboxEntry) []string {
+// inboxIDs is the ID column for entries: what each id is shown as, which is
+// the shortest prefix unique among them (ids.go). Every view that lists
+// entries takes its ids from here, so the same item reads the same in the
+// inbox, the attend list and the watch panel.
+func inboxIDs(entries []inboxEntry) []string {
+	rows := make([]idRow, len(entries))
+	for i, e := range entries {
+		rows[i] = idRow{id: e.ID}
+		if e.Type == "review" {
+			rows[i].kind = e.Item // the KIND column says it
+		}
+	}
+	return tableIDs(rows)
+}
+
+// inboxFields is the KIND, ID, NODE, AGE and DETAIL columns of one entry; id
+// is the ID column's text (inboxIDs).
+func inboxFields(e inboxEntry, id string) []string {
 	detail := e.Detail
 	if e.Type == "gate" {
 		detail = e.Title
@@ -410,15 +443,15 @@ func inboxFields(e inboxEntry) []string {
 			detail = strings.TrimSpace("held by its decision: decide again. " + detail)
 		}
 	}
-	id := e.ID
-	if e.Type == "review" {
-		id = reviewShortID(id)
-	}
-	col := e.Kind
+	return []string{clean(kindLabel(e)), clean(id), clean(e.Node), e.Age, clean(detail)}
+}
+
+// kindLabel is the KIND column: a review item's own kind, else gate or held.
+func kindLabel(e inboxEntry) string {
 	if e.Item != "" {
-		col = e.Item
+		return e.Item
 	}
-	return []string{clean(col), clean(id), clean(e.Node), e.Age, clean(detail)}
+	return e.Kind
 }
 
 // watchInbox follows the inbox after the first listing: every interval it
@@ -429,13 +462,9 @@ func watchInbox(ctx context.Context, env *cliEnv, graphID, kind string, first []
 	defer t.Stop()
 	fetch := func(ctx context.Context) ([]inboxEntry, error) {
 		read, err := collectInbox(ctx, env.client, graphID)
-		entries := filterKind(read.Entries, kind)
-		if env.limit > 0 && len(entries) > env.limit {
-			entries = entries[:env.limit]
-		}
-		return entries, err
+		return filterKind(read.Entries, kind), err
 	}
-	followInbox(ctx, env.out, env.errOut, first, fetch, t.C, time.Now)
+	followInbox(ctx, env.out, env.errOut, first, env.limit, fetch, t.C, time.Now)
 	return exitOK
 }
 
@@ -443,9 +472,12 @@ func watchInbox(ctx context.Context, env *cliEnv, graphID, kind string, first []
 // the fetch injected so a test drives it without waiting. Items are matched by
 // type and id, not by their printed line, because the AGE column changes every
 // minute and would otherwise read as one item leaving and another arriving.
-func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, fetch func(context.Context) ([]inboxEntry, error), ticks <-chan time.Time, now func() time.Time) {
+// first and what fetch returns are whole lists; limit (0: no limit) is how
+// many of each are followed and printed, while ids still read as unique among
+// the whole list, so one printed never fits an item that was cut.
+func followInbox(ctx context.Context, out, errOut io.Writer, first []inboxEntry, limit int, fetch func(context.Context) ([]inboxEntry, error), ticks <-chan time.Time, now func() time.Time) {
 	identity := func(e inboxEntry) string { return e.Type + " " + e.ID }
-	line := func(e inboxEntry) string { return strings.Join(inboxFields(e), "  ") }
+	prevAll, prev := first, firstEntries(first, limit)
 	known := map[string]inboxEntry{}
 	for _, e := range prev {
 		known[identity(e)] = e
@@ -456,7 +488,7 @@ func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, 
 			return
 		case <-ticks:
 		}
-		cur, err := fetch(ctx)
+		curAll, err := fetch(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -465,7 +497,16 @@ func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, 
 			fmt.Fprintf(errOut, "%s refresh failed: %v\n", now().Format("15:04:05"), err)
 			continue
 		}
+		cur := firstEntries(curAll, limit)
 		stamp := now().Format("15:04:05")
+		// Ids read as the shortest prefix unique among everything this pass
+		// could print: the items that arrived and the ones that left, cut or not.
+		all := append(append([]inboxEntry(nil), curAll...), prevAll...)
+		shown := map[string]string{}
+		for i, id := range inboxIDs(all) {
+			shown[identity(all[i])] = id
+		}
+		line := func(e inboxEntry) string { return strings.Join(inboxFields(e, shown[identity(e)]), "  ") }
 		next := map[string]inboxEntry{}
 		var buf strings.Builder
 		rang := false
@@ -485,7 +526,7 @@ func followInbox(ctx context.Context, out, errOut io.Writer, prev []inboxEntry, 
 			buf.WriteString("\a")
 		}
 		io.WriteString(out, buf.String())
-		known, prev = next, cur
+		known, prev, prevAll = next, cur, curAll
 	}
 }
 
@@ -499,7 +540,11 @@ func runResolve(ctx context.Context, env *cliEnv, args []string) int {
 	into := fs.String("into", "", "")
 	text := fs.String("text", "", "")
 	profile := fs.String("profile", "", "")
-	for name, dst := range map[string]*string{"note": note, "into": into, "text": text, "profile": profile} {
+	maxTurns := fs.String("max-turns", "", "")
+	maxUSD := fs.String("max-usd", "", "")
+	tokenBudget := fs.String("token-budget", "", "")
+	for name, dst := range map[string]*string{"note": note, "into": into, "text": text, "profile": profile,
+		"max-turns": maxTurns, "max-usd": maxUSD, "token-budget": tokenBudget} {
 		if f := env.fs.Lookup(name); f != nil && f.Value.String() != "" {
 			*dst = f.Value.String()
 		}
@@ -532,27 +577,39 @@ func runResolve(ctx context.Context, env *cliEnv, args []string) int {
 		fmt.Fprintln(env.errOut, "graphwatch: override needs a reason: pass --note text")
 		return exitUsage
 	}
+	rs, err := raiseFlags{turns: *maxTurns, usd: *maxUSD, tokens: *tokenBudget}.parse()
+	if err != nil {
+		fmt.Fprintln(env.errOut, "graphwatch: "+err.Error())
+		return exitUsage
+	}
+	if !rs.empty() && action != "continue" {
+		fmt.Fprintf(env.errOut, "graphwatch: --max-turns, --max-usd and --token-budget raise a limit for continue, not %s\n", action)
+		return exitUsage
+	}
 
 	items, err := env.client.reviewItems(ctx, graphID)
 	if err != nil {
 		return reportError(env.errOut, err)
 	}
-	var found *apiReviewItem
-	for i := range items {
-		if items[i].ID == want || (len(want) >= 4 && strings.HasPrefix(items[i].ID, want)) {
-			if found != nil {
-				fmt.Fprintf(env.errOut, "graphwatch: item prefix %q is ambiguous\n", want)
-				return exitUsage
-			}
-			found = &items[i]
+	found, code := pickReviewItem(env.errOut, items, graphID, want)
+	if found == nil {
+		return code
+	}
+	if action == "continue" {
+		if (found.Kind == kindOverCap && rs.TokenBudget != nil) || (found.Kind == kindOverBudget && (rs.MaxTurns != nil || rs.MaxUSD != nil)) {
+			fmt.Fprintf(env.errOut, "graphwatch: %s is a %s item; %s\n", clean(found.ID), found.Kind, raiseUsage(found.Kind))
+			return exitUsage
+		}
+		// A continue the server would refuse for want of a raised limit is
+		// refused here, in the server's own sentence, before anything is sent.
+		if msg := continueRefusal(*found, rs); msg != "" {
+			fmt.Fprintf(env.errOut, "graphwatch: %s\n  %s\n", msg, raiseUsage(found.Kind))
+			return exitUsage
 		}
 	}
-	if found == nil {
-		fmt.Fprintf(env.errOut, "graphwatch: no review item %q in graph %s\n", want, graphID)
-		return exitRuntime
-	}
 
-	resp, err := env.client.resolveReview(ctx, graphID, found.ID, resolveRequest{Action: action, Note: *note, Into: *into, Text: *text, ProfileID: *profile})
+	resp, err := env.client.resolveReview(ctx, graphID, found.ID, resolveRequest{Action: action, Note: *note, Into: *into, Text: *text,
+		ProfileID: *profile, MaxTurns: rs.MaxTurns, MaxUSD: rs.MaxUSD, TokenBudget: rs.TokenBudget})
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
@@ -605,12 +662,30 @@ func runResolve(ctx context.Context, env *cliEnv, args []string) int {
 	held := byID[found.NodeID]
 	if env.json {
 		out := map[string]any{"item": found.ID, "action": resp.Data.Action, "node": held.Key, "status": held.Status, "dependents": depSummary(deps)}
+		if !rs.empty() {
+			out["raised"] = rs.String()
+		}
 		if err := renderJSON(env.out, out); err != nil {
 			return reportError(env.errOut, err)
 		}
 		return exitOK
 	}
-	fmt.Fprintf(env.out, "%s %s on %s: node status %s\n", clean(found.Kind), action, clean(held.Key), clean(orUnknown(held.Status)))
+	if found.NodeID == "" {
+		// A graph_over_budget item belongs to the graph, not to a node.
+		fmt.Fprintf(env.out, "%s %s on the graph\n", clean(found.Kind), action)
+	} else {
+		fmt.Fprintf(env.out, "%s %s on %s: node status %s\n", clean(found.Kind), action, clean(held.Key), clean(orUnknown(held.Status)))
+	}
+	if !rs.empty() {
+		line := "raised: " + rs.String()
+		if was := capSummary(*found); was != "" {
+			line += " (it was: " + clean(was) + ")"
+		}
+		fmt.Fprintln(env.out, line)
+	}
+	if found.NodeID == "" {
+		return exitOK
+	}
 	fmt.Fprintf(env.out, "dependents: %d\n", len(deps))
 	for _, d := range deps {
 		fmt.Fprintf(env.out, "  %s  %s  %s\n", clean(d.Key), clean(orUnknown(d.Status)), clean(d.WorkState))

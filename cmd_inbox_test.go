@@ -134,6 +134,12 @@ func watchEntry(id, node string) inboxEntry {
 // fixed clock, and returns what it printed.
 func followOnce(t *testing.T, first []inboxEntry, passes ...[]inboxEntry) string {
 	t.Helper()
+	return followOnceLimit(t, 0, first, passes...)
+}
+
+// followOnceLimit is followOnce with --limit n (0: none).
+func followOnceLimit(t *testing.T, limit int, first []inboxEntry, passes ...[]inboxEntry) string {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ticks := make(chan time.Time)
@@ -148,7 +154,7 @@ func followOnce(t *testing.T, first []inboxEntry, passes ...[]inboxEntry) string
 	var out bytes.Buffer
 	done := make(chan struct{})
 	go func() {
-		followInbox(ctx, &out, io.Discard, first, fetch, ticks, clock)
+		followInbox(ctx, &out, io.Discard, first, limit, fetch, ticks, clock)
 		close(done)
 	}()
 	for range passes {
@@ -178,6 +184,27 @@ func TestInboxWatchPrintsOnlyChanges(t *testing.T) {
 	}
 	if quiet := followOnce(t, []inboxEntry{a}, []inboxEntry{a}); quiet != "" {
 		t.Fatalf("nothing changed but printed %q", quiet)
+	}
+}
+
+// With --limit the watch follows only the first rows, and an id it prints is
+// still unique among the rows it does not follow.
+func TestInboxWatchLimitKeepsIDsUniqueAmongTheRowsCut(t *testing.T) {
+	gate := func(id, key string) inboxEntry {
+		return inboxEntry{Type: "gate", Kind: "gate", ID: id, Node: key, Title: key, Age: "-"}
+	}
+	a := gate("01a298f4-fd8b-7000-87ea-e3f0811421bc", "ship_gate")
+	b := gate("01a298f4-fdbf-7000-9779-0f1d69ebbf0e", "hold_gate") // cut: it is the second row
+	c := gate("01a298f4-fe00-7000-9779-0f1d69ebbf0e", "new_gate")
+	got := followOnceLimit(t, 1, []inboxEntry{a, b}, []inboxEntry{c, a, b})
+	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(got, "\a", ""), "\n"), "\n")
+	// c arrives as the first row and a is pushed past the limit: one + and one -.
+	if len(lines) != 2 || !strings.Contains(lines[0], "+ ") || !strings.Contains(lines[0], "new_gate") || !strings.Contains(lines[1], "- ") || !strings.Contains(lines[1], "ship_gate") {
+		t.Fatalf("got %q", got)
+	}
+	// "01a298f4-fe" tells c from a and b, which are cut or gone but still exist.
+	if !strings.Contains(lines[0], "01a298f4-fe") || !strings.Contains(lines[1], "01a298f4-fd8") {
+		t.Errorf("ids not unique among every row: %q", got)
 	}
 }
 

@@ -56,9 +56,10 @@ func appendixB(shape string) map[string]any {
 				"title":  `"Flaky step" is stopped until a person answers. Try it again, or approve the work?`},
 			{"id": "node_over_cap:" + fxCapRun, "kind": "node_over_cap", "graph_id": fxGraph,
 				"node_id": fxCapped, "node_key": "capped", "run_id": fxCapRun, "created_at": ts, "actions": []string{"continue", "split"},
-				"reason":   "over cap: max_turns 1 exceeded: 2 turns; attempt 1 is stopped until you answer",
-				"title":    `"Long step" went over its cap. Raise the cap and let it continue, or stop here?`,
-				"over_cap": map[string]any{"reason": "max_turns 1 exceeded: 2 turns", "caps": map[string]any{"max_turns": 1}}},
+				"reason": "over cap: max_turns 1 exceeded: 2 turns; attempt 1 is stopped until you answer",
+				"title":  `"Long step" went over its cap. Raise the cap and let it continue, or stop here?`,
+				"over_cap": map[string]any{"reason": "max_turns 1 exceeded: 2 turns", "caps": map[string]any{"max_turns": 1},
+					"usage": map[string]any{"turns": 2, "input_tokens": 10, "output_tokens": 5}}},
 		}
 	case "hosted":
 		review = []map[string]any{
@@ -67,7 +68,8 @@ func appendixB(shape string) map[string]any {
 				"rejections": map[string]any{"epoch": 1, "rejections": 3, "max_rejections": 3}},
 			{"id": "cap:" + fxCapRun, "kind": "node_over_cap", "graph_id": fxGraph,
 				"node_id": fxCapped, "node_key": "capped", "created_at": ts,
-				"over_cap": map[string]any{"reason": "max_turns 1 exceeded: 2 turns", "caps": map[string]any{"max_turns": 1}}},
+				"over_cap": map[string]any{"reason": "max_turns 1 exceeded: 2 turns", "caps": map[string]any{"max_turns": 1},
+					"usage": map[string]any{"turns": 2, "input_tokens": 10, "output_tokens": 5}}},
 		}
 		frontier["waiting"] = []any{}
 	default:
