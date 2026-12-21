@@ -23,7 +23,8 @@ func isolate(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ENFORCER_HOME", t.TempDir())
-	for _, k := range []string{"GRAPH_API_KEY", "ENFORCER_API_KEY", "GRAPH_AUTH_HELPER", "GRAPH_BASE_URL"} {
+	t.Setenv("GOVERNOR_HOME", t.TempDir())
+	for _, k := range []string{"GRAPH_API_KEY", "ENFORCER_API_KEY", "GRAPH_AUTH_HELPER", "GRAPH_BASE_URL", "ENFORCER_BASE_URL"} {
 		t.Setenv(k, "")
 	}
 }

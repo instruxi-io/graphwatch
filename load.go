@@ -41,6 +41,7 @@ func pagesParallel[T any](ctx context.Context, c *client, path string, expect in
 	total, next, got := -1, 0, 0
 	short := false // a page came back less than full: the end, total or not
 	var mu sync.Mutex
+	g := pageGuard{path: path}
 	for first := true; ; first = false {
 		upto := next + pageSize // no total, no short page: one more
 		switch {
@@ -92,6 +93,13 @@ func pagesParallel[T any](ctx context.Context, c *client, path string, expect in
 		for i, r := range res {
 			if r.err != nil {
 				return nil, r.err
+			}
+			// Pages past the first short one are dropped below, so only the
+			// pages up to it can show a server that ignores offset.
+			if !short {
+				if err := g.check(firstKey(r.rows), ""); err != nil {
+					return nil, err
+				}
 			}
 			byOff[wave[i]] = r.rows
 			total = max(total, r.total)

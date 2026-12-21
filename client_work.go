@@ -45,6 +45,7 @@ type recruitingInfo struct {
 // carries the server-side filters (kind, type, skill, group, for).
 func (c *client) openWork(ctx context.Context, query url.Values) ([]lobbyItem, error) {
 	var all []lobbyItem
+	g := pageGuard{path: "/work"}
 	for off := 0; ; off += 200 {
 		q := url.Values{}
 		for k, v := range query {
@@ -59,6 +60,13 @@ func (c *client) openWork(ctx context.Context, query url.Values) ([]lobbyItem, e
 			}
 		}
 		if err := c.do(ctx, http.MethodGet, "/work?"+q.Encode(), nil, &r); err != nil {
+			return nil, err
+		}
+		first := ""
+		if len(r.Data.Items) > 0 {
+			first = r.Data.Items[0].GraphID
+		}
+		if err := g.check(first, ""); err != nil {
 			return nil, err
 		}
 		all = append(all, r.Data.Items...)

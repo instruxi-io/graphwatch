@@ -79,7 +79,12 @@ and say so in the commit.
 - `GRAPH_AUTH_HELPER`: `graphwatch` only: a command that prints a JSON object
   of request headers. Pointing it at the `enforcer` Claude Code plugin's header
   helper lets the viewer ride the plugin's OAuth sign-in and refresh on a 401.
-- `GRAPH_BASE_URL`: the API origin, default `https://api.instruxi.dev`.
+- `GRAPH_BASE_URL`: the API origin, then `ENFORCER_BASE_URL`, then the plugin's
+  saved `base_url`, default `https://api.instruxi.dev`.
+- `ENFORCER_API_KEY` goes only to `ENFORCER_BASE_URL`'s server (else the one in
+  use), the plugin's saved sign-in only to the server it was saved for
+  (`resolveAuth` in `auth.go`; the plugin's `src/credentials.mjs` has the same
+  rules). Never send a credential to another origin.
 
 A key or sign-in with only `enforcer:read` is enough to watch. Demo mode also
 needs `enforcer:graph-graph-import.write` (graphwatch creates its demo graph

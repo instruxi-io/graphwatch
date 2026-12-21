@@ -10,7 +10,7 @@ import (
 )
 
 func init() {
-	register("whoami", "show the account, tenant and role the API resolves, and where the credential came from", runWhoami)
+	register("whoami", "show the server and why, the account, tenant and role the API resolves, where the credential came from, and any credential kept from this server", runWhoami)
 }
 
 // whoami reads GET /status (operationId status): the service echoes the
@@ -52,6 +52,8 @@ func pick(d map[string]any, keys ...string) string {
 // signedOutFix is the fix for the source the credential came from.
 func signedOutFix(source string) string {
 	switch {
+	case source == sourceUnauthenticated && credHint != "":
+		return credHint
 	case strings.HasPrefix(source, "graphwatch login"):
 		return "run graphwatch login"
 	case len(source) >= 6 && source[:6] == "plugin":
@@ -72,6 +74,16 @@ func runWhoami(ctx context.Context, env *cliEnv, args []string) int {
 		return exitUsage
 	}
 	d, err := env.client.status(ctx)
+	// A server without GET /status (Graph Watch Lite, until it adds one) still
+	// answered, so what this machine knows is shown and the rest is a line,
+	// not a failure: the account is unknown, not refused.
+	note := ""
+	if notServed(err) {
+		var ae *apiError
+		errors.As(err, &ae)
+		note = ae.msg + ", so the account behind the credential is not known"
+		d, err = map[string]any{}, nil
+	}
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.status == http.StatusUnauthorized {
@@ -83,16 +95,50 @@ func runWhoami(ctx context.Context, env *cliEnv, args []string) int {
 	}
 	if env.json {
 		d["credential_source"] = env.source
+		d["base_url"] = env.base
+		d["base_url_source"] = baseSource(env)
+		if note != "" {
+			d["status_not_served"] = note
+		}
+		if len(env.auth.notSent) > 0 {
+			var ns []map[string]string
+			for _, w := range env.auth.notSent {
+				ns = append(ns, map[string]string{"credential": w.what, "server": w.server})
+			}
+			d["not_sent"] = ns
+		}
 		b, _ := json.MarshalIndent(d, "", "  ")
 		fmt.Fprintln(env.out, string(b))
 		return exitOK
 	}
-	env.table([]string{"FIELD", "VALUE"}, [][]string{
+	rows := [][]string{
 		{"base url", env.base},
+		{"server from", baseSource(env)},
 		{"credential", env.source},
-		{"account", pick(d, "account", "email", "username", "account_id")},
-		{"tenant", pick(d, "tenant", "tenant_name", "tenant_id")},
-		{"role", pick(d, "role")},
-	})
+	}
+	// A credential found on this machine but kept from this server, because
+	// it belongs to another one: most often the hosted sign-in while the
+	// shell points at a local app.
+	for _, w := range env.auth.notSent {
+		rows = append(rows, []string{"not sent: " + w.what, "for " + w.server})
+	}
+	rows = append(rows,
+		[]string{"account", pick(d, "account", "email", "username", "account_id")},
+		[]string{"tenant", pick(d, "tenant", "tenant_name", "tenant_id")},
+		[]string{"role", pick(d, "role")},
+	)
+	env.table([]string{"FIELD", "VALUE"}, rows)
+	if note != "" {
+		fmt.Fprintln(env.out, note)
+	}
 	return exitOK
+}
+
+// baseSource names the input that picked the server; "" in a test that built
+// its own cliEnv.
+func baseSource(env *cliEnv) string {
+	if env.auth.baseSource == "" {
+		return "-"
+	}
+	return env.auth.baseSource
 }

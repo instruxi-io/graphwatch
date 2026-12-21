@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -18,14 +19,20 @@ func init() {
 }
 
 // notFound turns the API's deliberate 404 for an invisible graph into one
-// message; it does not say whether the graph exists.
+// message; it does not say whether the graph exists. A 404 for a route the
+// server does not serve is not about the graph and is left to reportError.
 func notFound(env *cliEnv, err error) (int, bool) {
-	var ae *apiError
-	if errors.As(err, &ae) && ae.status == 404 {
+	if graphNotFound(err) {
 		fmt.Fprintln(env.errOut, "graphwatch: graph not found")
 		return exitRuntime, true
 	}
 	return 0, false
+}
+
+// graphNotFound is a 404 that is about the graph: not route_not_supported.
+func graphNotFound(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusNotFound && !notServed(err)
 }
 
 // takeFullIDs pulls --full-ids out of args. The global flag set stops at the

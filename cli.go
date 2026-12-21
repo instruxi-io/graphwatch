@@ -35,7 +35,8 @@ type cliEnv struct {
 	// fs is the parsed flag set, so a command that declared flags through
 	// commandFlags reads them with fs.Lookup(name).Value.String().
 	fs     *flag.FlagSet
-	source string // credential source label, never a secret
+	source string   // credential source label, never a secret
+	auth   authInfo // which server, why, and what was not sent to it
 }
 
 type command struct {
@@ -73,6 +74,10 @@ var version = "dev"
 // credSource names where the credential came from, for the 401 message. It is
 // a label such as GRAPH_API_KEY, never the secret.
 var credSource = "unknown"
+
+// credHint is why no credential is sent, when the server is called
+// unauthenticated; "" otherwise.
+var credHint string
 
 func sortedCommands() []command {
 	out := make([]command, 0, len(commands))
@@ -200,15 +205,14 @@ func runCommand(ctx context.Context, cmd command, args []string, stdout, stderr 
 		fmt.Fprintln(stderr, "graphwatch: --limit must be 0 or more")
 		return exitUsage
 	}
-	cred, source, base, err := resolveFromProcess(*g.keyFile, *g.base)
+	cred, info, err := resolveFromProcess(*g.keyFile, *g.base, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, strings.TrimPrefix(err.Error(), "graphwatch: "))
 		return exitUsage
 	}
-	credSource = source
-	cl := newClient(base, cred)
+	cl := newClient(info.base, cred)
 	cl.http.Timeout, cl.slowNote = *g.timeout, stderr
-	env := &cliEnv{client: cl, base: base, source: source, out: stdout, errOut: stderr,
+	env := &cliEnv{client: cl, base: info.base, source: info.source, auth: info, out: stdout, errOut: stderr,
 		json: *g.json, limit: *g.limit, noColor: *g.noColor, isTTY: isTerminal(stdout), fs: fs}
 	return cmd.run(ctx, env, fs.Args())
 }
@@ -256,6 +260,10 @@ func reportError(w io.Writer, err error) int {
 	var ae *apiError
 	if errors.As(err, &ae) && ae.status == 401 {
 		fmt.Fprintf(w, "graphwatch: signed out or key rejected (credential source: %s): %s\n", credSource, signedOutFix(credSource))
+		return exitRuntime
+	}
+	if notServed(err) && errors.As(err, &ae) {
+		fmt.Fprintln(w, "graphwatch: "+ae.msg)
 		return exitRuntime
 	}
 	if errors.As(err, &ae) && ae.status != 0 {
@@ -331,11 +339,21 @@ func parseErrorEnvelope(b []byte) (code, msg string) {
 // resolveFromProcess is the one place a command, the watch path and --demo get
 // their credential: resolveCredential over the real environment. Its error
 // already carries the "graphwatch:" prefix and the order it looked in.
-func resolveFromProcess(keyFile, base string) (credential, string, string, error) {
+//
+// It also records the source (and, when the server is called unauthenticated,
+// why) for the 401 message, and says so on stderr: a request without a
+// credential is a choice the user should see before the server refuses it.
+func resolveFromProcess(keyFile, base string, stderr io.Writer) (credential, authInfo, error) {
 	home, _ := os.UserHomeDir()
-	cred, source, b, err := resolveCredential(os.LookupEnv, home, authFlags{apiKeyFile: keyFile, base: base})
+	cred, info, err := resolveAuth(os.LookupEnv, home, authFlags{apiKeyFile: keyFile, base: base})
 	if err != nil && !strings.HasPrefix(err.Error(), "graphwatch:") {
 		err = fmt.Errorf("graphwatch: %w", err)
 	}
-	return cred, source, b, err
+	if err == nil {
+		credSource, credHint = info.source, info.hint
+		if info.hint != "" {
+			fmt.Fprintln(stderr, "graphwatch: calling "+info.base+" unauthenticated: "+info.hint+".")
+		}
+	}
+	return cred, info, err
 }
