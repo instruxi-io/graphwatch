@@ -55,11 +55,12 @@ func runAttend(ctx context.Context, env *cliEnv, args []string) int {
 	// Every item not yet numbered is announced, whichever read finds it: one
 	// that arrives while you are answering another must not wait for `list`.
 	refresh := func() bool {
-		entries, err := collectInbox(ctx, env.client, graphID)
+		read, err := collectInbox(ctx, env.client, graphID)
 		if err != nil {
 			reportError(env.errOut, err)
 			return false
 		}
+		entries := read.Entries
 		bell := false
 		for _, e := range entries {
 			k := e.Type + ":" + e.ID
@@ -76,18 +77,19 @@ func runAttend(ctx context.Context, env *cliEnv, args []string) int {
 			fmt.Fprint(env.out, "\a")
 		}
 		if bell || changed {
-			fmt.Fprintf(env.out, "%d need you\n", len(current))
+			fmt.Fprintf(env.out, "%d need you%s\n", len(current), localSuffix(read))
 		}
 		return true
 	}
 
 	// The first read prints everything already waiting.
-	entries, err := collectInbox(ctx, env.client, graphID)
+	read, err := collectInbox(ctx, env.client, graphID)
 	if err != nil {
 		return reportError(env.errOut, err)
 	}
+	entries := read.Entries
 	if len(entries) == 0 {
-		fmt.Fprintln(env.out, "nothing needs you")
+		fmt.Fprintln(env.out, "nothing needs you"+localSuffix(read))
 	}
 	for _, e := range entries {
 		next++
@@ -96,21 +98,18 @@ func runAttend(ctx context.Context, env *cliEnv, args []string) int {
 	}
 	current = entries
 	if len(entries) > 0 {
-		fmt.Fprintf(env.out, "\a%d need you\n", len(entries))
+		fmt.Fprintf(env.out, "\a%d need you%s\n", len(entries), localSuffix(read))
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Every stream event means re-read; the stream is only a clock. When it is
-	// refused or drops, the ticker below still covers the same ground.
+	// Every stream event means re-read; the stream is only a clock. A
+	// keepalive is not an event: it would re-read every list every few
+	// seconds on a quiet graph. When the stream is refused or drops, the
+	// ticker below still covers the same ground.
 	wake := make(chan struct{}, 1)
-	go env.client.streamFrom(ctx, graphID, "", func(sseEvent) {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}, func(string) {})
+	go env.client.streamFrom(ctx, graphID, "", wakeOn(wake), func(string) {})
 
 	lines := make(chan string)
 	go func() {
@@ -147,16 +146,50 @@ func runAttend(ctx context.Context, env *cliEnv, args []string) int {
 	}
 }
 
+// wakeOn is attend's stream callback: every event but a keepalive asks for
+// one re-read, and a burst of events is one.
+func wakeOn(wake chan<- struct{}) func(sseEvent) {
+	return func(ev sseEvent) {
+		if ev.Event == ":" {
+			return
+		}
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// localSuffix marks a count that was worked out here, not read from the server.
+func localSuffix(r inboxRead) string {
+	if r.Local {
+		return " (worked out locally: this server sends no held list)"
+	}
+	return ""
+}
+
 func printAttendItem(w io.Writer, n int, e inboxEntry) {
-	if e.Type == "gate" {
-		line := fmt.Sprintf("  %d  gate  %s  %s", n, clean(e.Node), clean(e.Title))
+	switch e.Type {
+	case "gate":
+		kind := "gate"
+		if e.Why == "gate_held" {
+			kind = "gate held by its decision, decide again:"
+		}
+		line := fmt.Sprintf("  %d  %s  %s  %s", n, kind, clean(e.Node), clean(e.Title))
 		if len(e.Options) > 0 {
 			line += " [" + clean(strings.Join(e.Options, " | ")) + "]"
 		}
 		fmt.Fprintln(w, line)
 		return
+	case "held":
+		fmt.Fprintf(w, "  %d  held  %s  %s  [%s]\n", n, clean(e.Node), clean(e.Why), inAppNote)
+		return
 	}
-	fmt.Fprintf(w, "  %d  %s  %s  %s  %s  [%s]\n", n, inboxFields(e)[0], clean(e.Node), e.Age, clean(e.Detail), strings.Join(actionsForKind(e.Item), "|"))
+	acts := strings.Join(e.Actions, "|")
+	if acts == "" {
+		acts = inAppNote
+	}
+	fmt.Fprintf(w, "  %d  %s  %s  %s  %s  [%s]\n", n, inboxFields(e)[0], clean(e.Node), e.Age, clean(e.Detail), clean(acts))
 }
 
 // attendLine runs one line of input and reports false when the person quit.
@@ -225,7 +258,13 @@ func attendLine(ctx context.Context, env *cliEnv, graphID, line string, current 
 		}
 		sendAnswer(ctx, env, answer{Graph: graphID, Item: *item, Action: f[2], Note: strings.Join(f[3:], " ")})
 	case item.Type == "review":
-		fmt.Fprintf(env.errOut, "item %d is a review item: %d <action> [note...] (%s)\n", n, n, strings.Join(actionsForKind(item.Item), "|"))
+		acts := strings.Join(item.Actions, "|")
+		if acts == "" {
+			acts = inAppNote
+		}
+		fmt.Fprintf(env.errOut, "item %d is a review item: %d <action> [note...] (%s)\n", n, n, clean(acts))
+	case item.Type == "held":
+		fmt.Fprintf(env.errOut, "item %d is held (%s) with no review item to answer: %s\n", n, clean(item.Why), inAppNote)
 	default:
 		fmt.Fprintf(env.errOut, "item %d is a gate: %d decide <decision> [note...]\n", n, n)
 	}

@@ -31,6 +31,16 @@ func (f *fakeAPI) setRoute(routes map[string]any, path string, data any) {
 	routes[path] = data
 }
 
+// fakeEnvelope is a route's whole reply, served beside "success": true, for a
+// route that answers more than data (GET /frontier also sends held).
+type fakeEnvelope map[string]any
+
+// fakeRefusal is a route that answers an error envelope with this status and code.
+type fakeRefusal struct {
+	status int
+	code   string
+}
+
 type fakeReply struct {
 	status int
 	body   map[string]any
@@ -73,6 +83,20 @@ func newFakeAPI(t *testing.T, routes map[string]any) *fakeAPI {
 			w.WriteHeader(http.StatusNotFound)
 			json.NewEncoder(w).Encode(map[string]any{"success": false,
 				"error": map[string]any{"code": "not_found", "message": "no such route"}})
+			return
+		}
+		switch d := data.(type) {
+		case fakeEnvelope: // a reply with fields beside data (the frontier's held)
+			env := map[string]any{"success": true}
+			for k, v := range d {
+				env[k] = v
+			}
+			json.NewEncoder(w).Encode(env)
+			return
+		case fakeRefusal:
+			w.WriteHeader(d.status)
+			json.NewEncoder(w).Encode(map[string]any{"success": false,
+				"error": map[string]any{"code": d.code, "message": d.code}})
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})

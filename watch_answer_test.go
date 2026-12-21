@@ -10,7 +10,7 @@ import (
 )
 
 var askItems = []inboxEntry{
-	{Type: "review", Kind: "review", ID: "run:aaaaaaaa-1111", Item: "verdict_pending", Node: "alpha", Age: "2m"},
+	{Type: "review", Kind: "review", ID: "run:aaaaaaaa-1111", Item: "verdict_pending", Node: "alpha", Actions: []string{"approve", "reject"}, Age: "2m"},
 	{Type: "gate", Kind: "gate", ID: "n2", Node: "ship-gate", Title: "Ship?", Options: []string{"ship", "hold"}, Age: "-"},
 }
 
@@ -105,7 +105,7 @@ func TestAskAnythingButYCancels(t *testing.T) {
 }
 
 func TestAskReviewNeedsValueForOverrideMergeReply(t *testing.T) {
-	item := []inboxEntry{{Type: "review", ID: "obs:1", Item: "observation_review", Node: "beta"}}
+	item := []inboxEntry{{Type: "review", ID: "obs:1", Item: "observation_review", Node: "beta", Actions: actionsForKind("observation_review")}}
 	s, effs := feed(askState{graph: "g1"}, item, "beta", "a", "2", "enter")
 	if s.mode != askText || !strings.Contains(effs[2].say, "observation id") {
 		t.Fatalf("merge without a target went on: %+v %+v", s, effs[2])
@@ -238,7 +238,7 @@ func TestNeedsBellOncePerNewItem(t *testing.T) {
 		read []inboxEntry
 		want int
 	}{
-		{[]inboxEntry{a, b}, 2},
+		{[]inboxEntry{a, b}, 0}, // the first read is the baseline: what waits already is on screen
 		{[]inboxEntry{a, b}, 0}, // a refresh with nothing new
 		{[]inboxEntry{a, b, c}, 1},
 		{[]inboxEntry{c}, 0},
@@ -246,48 +246,73 @@ func TestNeedsBellOncePerNewItem(t *testing.T) {
 		{nil, 0},
 	}
 	for i, s := range steps {
-		if got := n.update(s.read); got != s.want {
+		if got := n.update(inboxRead{Entries: s.read}); got != s.want {
 			t.Errorf("step %d: %d new, want %d", i, got, s.want)
 		}
 	}
 }
 
-// startNeeds rings once per new item across repeated reads of the same inbox.
+// startNeeds rings nothing for what already waits at start, and once per item
+// that arrives later, across repeated reads.
 func TestStartNeedsRingsOnlyForNewIDs(t *testing.T) {
-	f := attendFake(t)
+	routes := inboxRoutes()
+	f := newFakeAPI(t, routes)
 	c := newClient(f.URL, apiKey("test-key"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	defer func(g time.Duration) { needsMinGap = g }(needsMinGap)
+	needsMinGap = time.Millisecond
 	var rings atomic.Int32
+	var reads atomic.Int32
 	tick := make(chan struct{})
 	n := &needsYou{}
-	poke := startNeeds(ctx, c, "g1", n, tick, func() { rings.Add(1) })
-	wait := func(reads int) {
+	poke := startNeeds(ctx, c, "g1", n, tick, func() { rings.Add(1) }, func(inboxRead) { reads.Add(1) })
+	wait := func(want int32) {
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			count := 0
-			for _, q := range f.requests() {
-				if strings.Contains(q, "/review") {
-					count++
-				}
-			}
-			if count >= reads {
-				time.Sleep(20 * time.Millisecond)
+			if reads.Load() >= want {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		t.Fatalf("no read %d", reads)
+		t.Fatalf("no read %d", want)
 	}
 	wait(1)
+	if got := rings.Load(); got != 0 {
+		t.Fatalf("the first read rang %d times; it is the baseline", got)
+	}
 	poke()
 	wait(2)
+	items := routes["/graphs/g1/review"].([]map[string]any)
+	f.setRoute(routes, "/graphs/g1/review", append(items,
+		map[string]any{"id": "obs:new", "kind": "observation_review", "node_id": "n4", "node_key": "build", "created_at": time.Now().Format(time.RFC3339)}))
 	tick <- struct{}{}
 	wait(3)
-	if got := rings.Load(); got != 2 {
-		t.Fatalf("rang %d times over three reads of two items, want 2", got)
+	if got := rings.Load(); got != 1 {
+		t.Fatalf("rang %d times for one new item, want 1", got)
 	}
-	if items, ok := n.snapshot(); !ok || len(items) != 2 {
+	if items, ok := n.snapshot(); !ok || len(items) != 3 {
 		t.Fatalf("snapshot %v %v", items, ok)
+	}
+}
+
+// A burst of pokes is read at most once per needsMinGap.
+func TestStartNeedsReadsAtMostOncePerGap(t *testing.T) {
+	f := attendFake(t)
+	c := newClient(f.URL, apiKey("test-key"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer func(g time.Duration) { needsMinGap = g }(needsMinGap)
+	needsMinGap = 300 * time.Millisecond
+	var reads atomic.Int32
+	poke := startNeeds(ctx, c, "g1", &needsYou{}, nil, nil, func(inboxRead) { reads.Add(1) })
+	start := time.Now()
+	for time.Since(start) < 500*time.Millisecond {
+		poke()
+		time.Sleep(2 * time.Millisecond)
+	}
+	// Reads at 0, 300 and (perhaps) 600 ms: a poke every 2 ms is not a read every 2 ms.
+	if got := reads.Load(); got < 1 || got > 3 {
+		t.Fatalf("%d reads in 500 ms of pokes with a 300 ms gap", got)
 	}
 }

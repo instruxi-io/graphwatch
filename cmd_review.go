@@ -89,7 +89,7 @@ func runReview(ctx context.Context, env *cliEnv, args []string) int {
 	}
 	var shown []apiReviewItem
 	for _, it := range items {
-		if *all || isOpenReview(it.State) {
+		if *all || it.open() {
 			shown = append(shown, it)
 		}
 	}
@@ -114,18 +114,19 @@ func runReview(ctx context.Context, env *cliEnv, args []string) int {
 	return printGatesAwaiting(ctx, env, pos[0])
 }
 
-// gatesAwaitingDecision returns the gate nodes a person can decide now: status
-// active, failed or needs_review, with every prerequisite done. A requires edge
-// points from the dependent to its prerequisite, so a node's prerequisites are
-// the To side of the edges that start at it.
-func gatesAwaitingDecision(nodes []apiNodeFull, edges []apiEdge) []apiNodeFull {
+// gatesAwaitingDecision works out the gate nodes a person can decide now, for
+// a server that does not say (no frontier held list): status active, failed or
+// needs_review, with every prerequisite done. A dependency edge (edgeType, the
+// graph's dependency_edge_type) points from the dependent to its prerequisite,
+// so a node's prerequisites are the To side of the edges that start at it.
+func gatesAwaitingDecision(nodes []apiNodeFull, edges []apiEdge, edgeType string) []apiNodeFull {
 	status := map[string]string{}
 	for _, n := range nodes {
 		status[n.ID] = n.Status
 	}
 	blocked := map[string]bool{}
 	for _, e := range edges {
-		if e.Type == "requires" && status[e.ToNodeID] != "done" {
+		if e.Type == edgeType && status[e.ToNodeID] != "done" {
 			blocked[e.FromNodeID] = true
 		}
 	}
@@ -153,34 +154,40 @@ func gateOptions(n apiNodeFull) []string {
 	return d.Options
 }
 
-// printGatesAwaiting adds the gate block under the item table. JSON output is
-// left as the item list, so a script reading it sees no new shape.
+// printGatesAwaiting adds the gate block under the item table: the gates in
+// the needs-you list (collectInbox), so it agrees with inbox and the watch
+// view. JSON output is left as the item list, so a script reading it sees no
+// new shape.
 func printGatesAwaiting(ctx context.Context, env *cliEnv, graphID string) int {
 	if env.json {
 		return exitOK
 	}
-	nodes, err := env.client.nodesFull(ctx, graphID)
+	read, err := collectInbox(ctx, env.client, graphID)
 	if err != nil {
 		return reportError(env.errOut, err)
 	}
-	edges, err := env.client.edges(ctx, graphID)
-	if err != nil {
-		return reportError(env.errOut, err)
-	}
-	gates := gatesAwaitingDecision(nodes, edges)
-	if len(gates) == 0 {
-		return exitOK
-	}
-	fmt.Fprintln(env.out, "\nGates awaiting a decision")
-	rows := make([][]string, len(gates))
-	for i, g := range gates {
-		opts := strings.Join(gateOptions(g), " | ")
+	var rows [][]string
+	for _, g := range read.Entries {
+		if g.Type != "gate" {
+			continue
+		}
+		opts := strings.Join(g.Options, " | ")
 		if opts == "" {
 			opts = "-"
 		}
-		rows[i] = []string{g.Key, g.Title, g.Status, opts}
+		state := "ready"
+		if g.Why == "gate_held" {
+			state = "held: decide again"
+		}
+		rows = append(rows, []string{clean(g.Node), clean(g.Title), state, clean(opts)})
 	}
-	env.table([]string{"KEY", "TITLE", "STATUS", "OPTIONS"}, rows)
+	if len(rows) > 0 {
+		fmt.Fprintln(env.out, "\nGates awaiting a decision")
+		env.table([]string{"KEY", "TITLE", "STATE", "OPTIONS"}, rows)
+	}
+	if read.Local {
+		fmt.Fprintln(env.out, localNote)
+	}
 	return exitOK
 }
 

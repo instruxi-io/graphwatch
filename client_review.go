@@ -10,17 +10,31 @@ import (
 // apiReviewItem is one human review item (GET /graphs/{id}/review). Kind and
 // State are kept verbatim: the service owns their vocabulary.
 type apiReviewItem struct {
-	ID        string          `json:"id"`
-	Kind      string          `json:"kind"`
-	NodeID    string          `json:"node_id"`
-	NodeKey   string          `json:"node_key"`
-	Verdict   *apiVerdictRef  `json:"verdict"`
-	RunID     string          `json:"run_id"`
-	State     string          `json:"state"`
-	Reason    string          `json:"reason"`
-	CreatedAt time.Time       `json:"created_at"`
-	Raw       json.RawMessage `json:"-"`
+	ID        string         `json:"id"`
+	Kind      string         `json:"kind"`
+	NodeID    string         `json:"node_id"`
+	NodeKey   string         `json:"node_key"`
+	Verdict   *apiVerdictRef `json:"verdict"`
+	RunID     string         `json:"run_id"`
+	State     string         `json:"state"`
+	Reason    string         `json:"reason"`
+	CreatedAt time.Time      `json:"created_at"`
+	// Title and Actions are Graph Watch Lite's: the question in plain words
+	// and the actions that resolve the item as it stands now. The hosted
+	// queue sends neither, so actionsFor falls back to the kind's table.
+	Title   string   `json:"title"`
+	Actions []string `json:"actions"`
+	// OverCap is set on a node_over_cap item; its reason is the detail a
+	// hosted row, which has no reason of its own, is shown with.
+	OverCap *struct {
+		Reason string `json:"reason"`
+	} `json:"over_cap"`
+	Raw json.RawMessage `json:"-"`
 }
+
+// open is the one test for an open review item, used by every view: the
+// inbox, attend, the watch view's panel and header, and the inspector.
+func (it apiReviewItem) open() bool { return isOpenReview(it.State) }
 
 // apiVerdictRef is the part of an item's verdict the inbox shows: the
 // criteria with the judge's probability for each, and the vote tally when the

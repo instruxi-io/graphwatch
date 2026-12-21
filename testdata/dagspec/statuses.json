@@ -1,0 +1,137 @@
+{
+  "_readme": "The closed sets of values the graph_ tools take and answer with. Each value has a profile: core (every implementation) or enterprise (only the enterprise server).",
+  "sets": {
+    "node_status": [
+      {"value": "pending", "profile": "core"},
+      {"value": "ready", "profile": "core"},
+      {"value": "active", "profile": "core"},
+      {"value": "blocked", "profile": "core"},
+      {"value": "running", "profile": "core"},
+      {"value": "verifying", "profile": "core"},
+      {"value": "needs_review", "profile": "core"},
+      {"value": "failed", "profile": "core"},
+      {"value": "done", "profile": "core"},
+      {"value": "cancelled", "profile": "core"}
+    ],
+    "report_status": [
+      {"value": "succeeded", "profile": "core"},
+      {"value": "failed", "profile": "core"},
+      {"value": "cancelled", "profile": "core"}
+    ],
+    "heartbeat_state": [
+      {"value": "ok", "profile": "core"},
+      {"value": "cancel_requested", "profile": "core"},
+      {"value": "reclaimed", "profile": "core"},
+      {"value": "finished", "profile": "core"}
+    ],
+    "next_work_state": [
+      {"value": "claimed", "profile": "core"},
+      {"value": "wait", "profile": "core"},
+      {"value": "complete", "profile": "core"},
+      {"value": "idle", "profile": "core"},
+      {"value": "not_runnable", "profile": "core"},
+      {"value": "assigned_elsewhere", "profile": "enterprise"},
+      {"value": "node_reserved", "profile": "enterprise"}
+    ],
+    "verification_state": [
+      {"value": "verified", "profile": "core"},
+      {"value": "rejected", "profile": "core"},
+      {"value": "unverified", "profile": "core"},
+      {"value": "unsupported", "profile": "core"},
+      {"value": "skipped", "profile": "core"},
+      {"value": "pending", "profile": "enterprise"},
+      {"value": "absent", "profile": "enterprise"}
+    ],
+    "observation_kind": [
+      {"value": "finding", "profile": "core"},
+      {"value": "decision", "profile": "core"},
+      {"value": "summary", "profile": "core"},
+      {"value": "brief", "profile": "core"}
+    ],
+    "observation_scope": [
+      {"value": "node", "profile": "core"},
+      {"value": "graph", "profile": "core"}
+    ],
+    "review_action": [
+      {"value": "keep", "profile": "core"},
+      {"value": "merge", "profile": "core"},
+      {"value": "discard", "profile": "core"},
+      {"value": "keep_a", "profile": "core"},
+      {"value": "keep_b", "profile": "core"},
+      {"value": "keep_both", "profile": "core"},
+      {"value": "accept", "profile": "core"},
+      {"value": "approve", "profile": "core"},
+      {"value": "reject", "profile": "core"},
+      {"value": "retry", "profile": "core"},
+      {"value": "rejudge", "profile": "core"},
+      {"value": "dismiss", "profile": "enterprise"},
+      {"value": "reply", "profile": "enterprise"},
+      {"value": "fail", "profile": "enterprise"},
+      {"value": "override", "profile": "enterprise"}
+    ],
+    "run_status": [
+      {"value": "running", "profile": "core"},
+      {"value": "succeeded", "profile": "core"},
+      {"value": "failed", "profile": "core"},
+      {"value": "cancelled", "profile": "core"},
+      {"value": "abandoned", "profile": "core"}
+    ],
+    "held_why": [
+      {"value": "needs_review", "profile": "core"},
+      {"value": "gate_held", "profile": "core"},
+      {"value": "over_cap", "profile": "core"}
+    ],
+    "reset_state": [
+      {"value": "preview", "profile": "core"},
+      {"value": "reset", "profile": "core"}
+    ],
+    "check_state": [
+      {"value": "passed", "profile": "core"},
+      {"value": "failed", "profile": "core"},
+      {"value": "not_evaluated", "profile": "core"}
+    ],
+    "lifecycle": [
+      {"value": "terminal", "profile": "core"},
+      {"value": "open", "profile": "core"}
+    ],
+    "query_node_filter": [
+      {"value": "status", "profile": "core"},
+      {"value": "type", "profile": "core"},
+      {"value": "key", "profile": "core"},
+      {"value": "q", "profile": "core"},
+      {"value": "epoch", "profile": "core"},
+      {"value": "runner", "profile": "core"},
+      {"value": "verdict", "profile": "core"},
+      {"value": "waiting", "profile": "core"},
+      {"value": "has_output", "profile": "core"},
+      {"value": "from", "profile": "core"},
+      {"value": "to", "profile": "core"},
+      {"value": "time_field", "profile": "core"},
+      {"value": "include_archived", "profile": "core"},
+      {"value": "assignee", "profile": "enterprise"},
+      {"value": "assignee_group", "profile": "enterprise"},
+      {"value": "claimer", "profile": "enterprise"},
+      {"value": "link_system", "profile": "enterprise"},
+      {"value": "link_role", "profile": "enterprise"}
+    ],
+    "query_run_filter": [
+      {"value": "node_id", "profile": "core"},
+      {"value": "node_key", "profile": "core"},
+      {"value": "node_type", "profile": "core"},
+      {"value": "status", "profile": "core"},
+      {"value": "runner", "profile": "core"},
+      {"value": "epoch", "profile": "core"},
+      {"value": "attempt", "profile": "core"},
+      {"value": "verdict", "profile": "core"},
+      {"value": "from", "profile": "core"},
+      {"value": "to", "profile": "core"},
+      {"value": "time_field", "profile": "core"},
+      {"value": "min_duration_seconds", "profile": "core"},
+      {"value": "max_duration_seconds", "profile": "core"},
+      {"value": "has_evidence", "profile": "core"},
+      {"value": "include_archived", "profile": "core"},
+      {"value": "claimer", "profile": "enterprise"},
+      {"value": "verdict_resolution", "profile": "enterprise"}
+    ]
+  }
+}

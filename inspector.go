@@ -298,7 +298,7 @@ func startInspector(ctx context.Context, c *client, graphID string, v *view, tic
 			if items, err := c.reviewItems(ctx, graphID); err == nil {
 				h := map[string]bool{}
 				for _, it := range items {
-					if it.State == "open" || it.State == "" {
+					if it.open() {
 						h[it.NodeID] = true
 					}
 				}
