@@ -22,8 +22,11 @@ func epochRow(e apiEpoch) []string {
 		n += " *"
 		ended = "(current)"
 	}
-	return []string{n, e.StartedAt, ended, strconv.Itoa(e.Stats.Nodes),
-		strconv.Itoa(e.Stats.Done), strconv.Itoa(e.Stats.Failed), e.StartReason}
+	nodes, done, failed := "-", "-", "-" // no figures is not zero of zero
+	if s := e.Stats; s != nil {
+		nodes, done, failed = strconv.Itoa(s.Nodes), strconv.Itoa(s.Done), strconv.Itoa(s.Failed)
+	}
+	return []string{n, e.StartedAt, ended, nodes, done, failed, e.StartReason}
 }
 
 func runEpochs(ctx context.Context, env *cliEnv, args []string) int {

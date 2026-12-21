@@ -122,8 +122,23 @@ cells are written each frame.
 
 ## What you are looking at
 
-- A **dot** is a node. Its colour is the server's `work_state`: looking for work,
-  claimed, looking for validation or arbitration, waiting, held for review, done.
+- A **dot** is a node. One function (`stepLook`, `look.go`) decides how it is
+  drawn, for every layout and for the plain header's counts, from what the
+  server says, in this order: the frontier's `held` list (◫ `held` for a gate
+  held by its decision, ▲ `over cap` for a step over its cap, ◈ for one waiting
+  on review); then the statuses with a look of their own (◐ running, ◉ failed,
+  ● done, ⊘ cancelled, ◈ needs review, ◌ verifying); then the server's
+  `work_state` (◇ `decide` for a gate looking for work, ◎ ready, ○ waiting).
+  Only when the server sends no `work_state` (Graph Watch Lite up to v0.1.18)
+  are ready and waiting worked out here from the prerequisites, and the view
+  says so. The layered and mycelium views print `decide`, `held` and `over cap`
+  beside the step's name.
+- The dispatcher's lease (key `dispatcher-lease`, type `ops`) is bookkeeping,
+  not a step: it is not drawn or listed (`nodes` leaves it out of its table and
+  its `--json` whatever `--type` says, and `waterfall` drops its row and its
+  share of the title row's counts; `waterfall --json` prints the timeline as
+  the server sent it). The header says who holds the plan,
+  `dispatcher: <host>` while the lease is live, else `no dispatcher`.
 - An **edge** points from a dependent to its prerequisite in the API; both viewers
   flip it so work flows downward and outward on screen.
 - **Heat** is activity: a pulse travels into a node when a run starts and out when

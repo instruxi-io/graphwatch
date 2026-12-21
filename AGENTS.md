@@ -46,6 +46,13 @@ and say so in the commit.
 2. **Draw the server's `work_state`; never re-derive it** from status and edges.
    The service computes it in one SQL function and the viewers would disagree
    with it in exactly the cases that matter (reclaims, verifying, held).
+   In `graphwatch` one function, `stepLook` (`look.go`), decides how a step is
+   drawn for every layout and count: the frontier's `held` entry first, then
+   the statuses with their own look, then `work_state`, and the old
+   derivation only when a server sends no `work_state` (and the view says so).
+   The held marker ⟨ ⟩ and the inspector's HELD line read its class too
+   (`view.marked`), never the status alone.
+   The dispatcher's lease (`dispatcher-lease`, type `ops`) is never a step.
 3. **Every event means refetch.** The stream is a clock, not a data source. Its
    frames are thin; the viewers invalidate and re-read `/nodes` and `/edges`.
    A keepalive (`:`) is not an event: it re-reads nothing.

@@ -169,7 +169,7 @@ func (v *view) drawInspector(c *canvas, w, h int, ids []string) {
 		if v.clipped && (cy < 3 || cy >= h-4) {
 			continue // scrolled out of the band: no marker over the chrome
 		}
-		if g := v.node(id); g != nil && isHeld(g.status) {
+		if g := v.node(id); g != nil && v.marked(g) {
 			c.put(cx-1, cy, "⟨", amber, true)
 			c.put(cx+1, cy, "⟩", amber, true)
 		}
@@ -184,6 +184,11 @@ func (v *view) drawInspector(c *canvas, w, h int, ids []string) {
 	st, open := in.snapshot()
 	if !open {
 		return
+	}
+	// The panel says HELD for what the picture marks: the frontier's held
+	// entry counts, which the panel's own fetch of the node cannot know.
+	if g := v.node(sel); g != nil && v.marked(g) {
+		st.Held = true
 	}
 	st.Now = v.clock()
 	lines := inspectorLines(st, w-4)

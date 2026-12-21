@@ -9,8 +9,9 @@ import "sort"
 // unblocks, so work falls down the screen and the DAG fans out as it goes.
 type gnode struct {
 	id, key, status string
-	created         int // arrival order, the stable tiebreak
-	members         int // a condensed group's size; 0 for a node
+	typ, work       string // the node's type and the server's work_state ("" when it sent none)
+	created         int    // arrival order, the stable tiebreak
+	members         int    // a condensed group's size; 0 for a node
 	prereqs         []string
 	children        []string
 }

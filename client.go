@@ -261,11 +261,17 @@ type apiLoop struct {
 	MaxEpochs       *int   `json:"max_epochs"`
 }
 
+// apiNode is what the picture reads of a node. WorkState is the server's own
+// (the hosted service sends it on every row; Graph Watch Lite v0.1.18 does
+// not); Data is read only for the dispatcher's lease (look.go).
 type apiNode struct {
-	ID        string    `json:"id"`
-	Key       string    `json:"key"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string        `json:"id"`
+	Key       string        `json:"key"`
+	Type      string        `json:"type"`
+	Status    string        `json:"status"`
+	WorkState string        `json:"work_state"`
+	Data      nodeLeaseData `json:"data"`
+	CreatedAt time.Time     `json:"created_at"`
 }
 
 type apiEdge struct {

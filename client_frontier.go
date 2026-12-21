@@ -96,3 +96,27 @@ func frontierNotAcyclic(err error) bool {
 	return errors.As(err, &ae) && ae.status == http.StatusConflict &&
 		(ae.code == "graph_not_acyclic" || ae.detail == "graph_not_acyclic")
 }
+
+// heldMap is a frontier's held list by node id (the reason); nil when the
+// server sent no held list.
+func heldMap(f apiFrontier) map[string]string {
+	if !f.HeldSent {
+		return nil
+	}
+	m := make(map[string]string, len(f.Held))
+	for _, h := range f.Held {
+		m[h.NodeID] = h.Why
+	}
+	return m
+}
+
+// heldOnce reads the frontier for the drawings that print once (tree,
+// waterfall). A server or graph with no frontier draws nothing as held, as
+// does a failed read: the picture is still worth printing without it.
+func heldOnce(ctx context.Context, c *client, graphID string) map[string]string {
+	f, err := c.frontier(ctx, graphID)
+	if err != nil {
+		return nil
+	}
+	return heldMap(f)
+}

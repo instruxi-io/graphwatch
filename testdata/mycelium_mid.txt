@@ -1,6 +1,6 @@
- ◉ graphwatch  demo                                                  connecting · seq 0 · 0 events  
+ ◉ graphwatch  demo   no dispatcher                                  connecting · seq 0 · 0 events  
  ● 7 done   ◐ 3 running   ◎ 1 ready   ○ 6 waiting   ◉ 0 failed   ◈ 0 needs_review                   
-                                                                                                    
+ ready/waiting worked out here (no work_state sent)                                                 
                                                                                                     
                  ⢀                                                                                  
                  ⠈⢢             ⡀                                                                   

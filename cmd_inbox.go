@@ -111,6 +111,9 @@ type inboxRead struct {
 	LocalWhy string
 	// Held is the length of the frontier's held list; -1 when Local.
 	Held int
+	// HeldBy is the frontier's held list by node id (the reason), which the
+	// picture draws; nil when Local.
+	HeldBy map[string]string
 	// Review is how many entries are open review rows.
 	Review int
 }
@@ -145,7 +148,7 @@ func collectInbox(ctx context.Context, c *client, graphID string) (inboxRead, er
 	if err != nil || !fr.HeldSent {
 		return collectLocal(ctx, c, graphID, items, why)
 	}
-	read := inboxRead{Held: len(fr.Held)}
+	read := inboxRead{Held: len(fr.Held), HeldBy: heldMap(fr)}
 	keys := map[string]string{}
 	for _, n := range fr.Data {
 		keys[n.ID] = n.Key

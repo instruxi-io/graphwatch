@@ -25,7 +25,7 @@ type inspState struct {
 	Route    *apiRoute
 	RouteErr string
 	RunErr   string
-	Held     bool // the node waits on a verdict or a person (status verifying / needs_review)
+	Held     bool // the node waits on a verdict or a person (status verifying / needs_review, or on the frontier's held list)
 	Review   bool // an open review item names this node; it holds nothing by itself
 	Loading  bool
 	Now      time.Time
@@ -44,8 +44,10 @@ func parseInspNodeData(raw json.RawMessage) inspNodeData {
 	return d
 }
 
-// isHeld is the marker rule, from the server's own status: verifying (a
+// isHeld is the marker rule from a node's own status alone: verifying (a
 // verdict, its judges or an arbitrator) or needs_review (a person must act).
+// The view adds the frontier's held list (view.marked); this is what a node
+// fetched for the panel says before the view has read one.
 // An open review item alone is NOT a hold: observation reviews and
 // contradictions hold nothing back, and the kinds that do (verdict_pending,
 // low_confidence_rejection, rejections_exhausted, …) already put the node in

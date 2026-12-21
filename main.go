@@ -194,6 +194,19 @@ func watchMain() {
 	fmt.Printf("graphwatch: %s (%s)\n", g.Slug, *graphID)
 }
 
+// watchNeedsRead is what the watch view does with every needs-you read: the
+// picture takes the frontier's held list from it (so a step is drawn held
+// exactly when the panel lists it), and the header, when there is one, takes
+// its held and review counts.
+func watchNeedsRead(v *view, ov *overlays) func(inboxRead) {
+	return func(r inboxRead) {
+		v.setHeld(r.HeldBy)
+		if ov != nil {
+			ov.needs(r)
+		}
+	}
+}
+
 // watchLoop is the frame loop: read, listen, diff, draw. keys is nil unless the
 // picker started the view; then q or Esc ends the loop and it reports back=true
 // so the caller returns to the picker instead of exiting.
@@ -247,14 +260,12 @@ func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiG
 	}
 	// The header's held and review counts come from the same read as the
 	// badge, so "needs you" and "held" cannot disagree with the panel.
-	var onRead func(inboxRead)
-	if ov != nil {
-		onRead = ov.needs
-	}
-	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring, onRead)
+	// The same read gives the picture the frontier's held list, so a held
+	// step is drawn held exactly when the panel lists it.
+	needsPoke := startNeeds(ctx, c, *graphID, needs, pace.subscribe(), ring, watchNeedsRead(v, ov))
 	// The waterfall: w swaps the graph for the timeline. It reads only while open.
 	stats := &statsBox{}
-	wf := &waterfallPane{open: watchPane == "waterfall", stats: stats}
+	wf := &waterfallPane{open: watchPane == "waterfall", stats: stats, held: v.heldNow}
 	tr := &treePane{open: watchPane == "tree"}
 	statsPoke := startStats(ctx, c, *graphID, stats, func() bool { return wf.isOpen() || tr.isOpen() }, pace.subscribe())
 	wfPoke := startWaterfall(ctx, c, *graphID, wf, pace.subscribe())

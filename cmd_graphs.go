@@ -148,7 +148,7 @@ func runGraphsShow(ctx context.Context, env *cliEnv, want string) int {
 	kv(env, [][]string{
 		{"id", str(g["id"])}, {"slug", str(g["slug"])}, {"name", str(g["name"])},
 		{"mode", str(g["mode"])}, {"lifecycle", str(g["lifecycle"])}, {"epoch", str(g["epoch"])},
-		{"role", str(g["role"])}, {"nodes", str(g["node_count"])}, {"edges", str(g["edge_count"])},
+		{"role", str(g["role"])}, {"nodes", nodeCount(g, sum)}, {"edges", str(g["edge_count"])},
 	})
 	fmt.Fprintln(w, "\n== summary")
 	kv(env, [][]string{{"state", str(sum["state"])}, {"complete", str(sum["complete"])}, {"idle", str(sum["idle"])}})
@@ -219,4 +219,24 @@ func str(v any) string {
 		return fmt.Sprintf("%g", x)
 	}
 	return fmt.Sprint(v)
+}
+
+// nodeCount is the graph row's node_count, or, when the row has none (Graph
+// Watch Lite sends no counts on a graph), the steps its summary counts by
+// status, marked as such.
+func nodeCount(g, sum map[string]any) string {
+	if _, ok := g["node_count"]; ok {
+		return str(g["node_count"])
+	}
+	by, ok := sum["by_status"].(map[string]any)
+	if !ok {
+		return "-"
+	}
+	n := 0
+	for _, v := range by {
+		if f, ok := v.(float64); ok {
+			n += int(f)
+		}
+	}
+	return fmt.Sprintf("%d (from the summary)", n)
 }

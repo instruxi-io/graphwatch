@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -43,27 +44,6 @@ type treeLine struct {
 	n    int // header: nodes in the step
 }
 
-// treeNodeLook is the dot and colour for a node, matching the layered view's
-// vocabulary without its animation.
-func treeNodeLook(status string, ready bool) (rune, rgb, string) {
-	switch status {
-	case "done":
-		return '●', rgb{64, 196, 160}, "done"
-	case "running":
-		return '◐', rgb{252, 186, 30}, "running"
-	case "failed":
-		return '◉', rgb{235, 64, 52}, "failed"
-	case "cancelled":
-		return '⊘', rgb{90, 92, 104}, "cancelled"
-	case "needs_review":
-		return '◈', rgb{250, 190, 60}, "review"
-	}
-	if ready {
-		return '◎', rgb{200, 206, 222}, "ready"
-	}
-	return '○', rgb{92, 98, 118}, "waiting"
-}
-
 // treeBox picks the box-drawing rune for a rail cell from the sides it touches.
 func treeBox(up, down, left, right bool) rune {
 	switch {
@@ -89,10 +69,16 @@ func treeBox(up, down, left, right bool) rune {
 	return ' '
 }
 
-// renderTree draws nodes as a git-style graph into w columns. ready says
-// whether an unstarted node could start now. It returns every row (the two
-// header rows first); the caller clips and scrolls.
-func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, st *graphStats, title string, w int) [][]wfCell {
+// treeHead is what the tree's first row says beside the counts: who holds
+// the plan ("" leaves it out).
+type treeHead struct {
+	title, dispatcher string
+}
+
+// renderTree draws nodes as a git-style graph into w columns. look is how a
+// node is drawn (the view's stepLook). It returns every row (the header rows
+// first); the caller clips and scrolls.
+func renderTree(nodes map[string]*gnode, look func(*gnode) stepState, st *graphStats, hd treeHead, w int) [][]wfCell {
 	if w < 40 {
 		w = 40
 	}
@@ -246,10 +232,22 @@ func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, st *graphStats
 		}
 	}
 
+	looks := make(map[string]stepState, len(rowOf))
+	derived := false
+	for id := range rowOf {
+		looks[id] = look(nodes[id])
+		derived = derived || looks[id].Derived
+	}
 	var out [][]wfCell
 	head := blank()
-	x := wfPut(head, 0, wfClip(clean(title), w/3), wfText, true)
-	wfPut(head, x, fmt.Sprintf("  tree  %d nodes  %d done  %d steps", len(rowOf), doneAll, len(steps)), wfDim, false)
+	x := wfPut(head, 0, wfClip(clean(hd.title), w/3), wfText, true)
+	x = wfPut(head, x, fmt.Sprintf("  tree  %d nodes  %d done  %d steps", len(rowOf), doneAll, len(steps)), wfDim, false)
+	if hd.dispatcher != "" {
+		x = wfPut(head, x, "  "+hd.dispatcher, wfDim, false)
+	}
+	if derived {
+		wfPut(head, x, "  · "+derivedNote, wfDim, false)
+	}
 	out = append(out, head)
 	spent := blank()
 	if line := st.totalsLine(); line != "" {
@@ -259,13 +257,22 @@ func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, st *graphStats
 	}
 	out = append(out, spent)
 	legend := blank()
-	x = wfPut(legend, 0, "● done  ", rgb{64, 196, 160}, false)
-	x = wfPut(legend, x, "◐ running  ", rgb{252, 186, 30}, false)
-	x = wfPut(legend, x, "◎ ready  ", rgb{200, 206, 222}, false)
-	x = wfPut(legend, x, "○ waiting  ", rgb{92, 98, 118}, false)
-	x = wfPut(legend, x, "◉ failed  ", rgb{235, 64, 52}, false)
-	x = wfPut(legend, x, "◈ review   ", rgb{250, 190, 60}, false)
-	wfPut(legend, x, "a line down from a node runs to everything that waits on it", wfDim, false)
+	x = 0
+	inUse := map[string]bool{}
+	for _, l := range looks {
+		inUse[l.Class] = true
+	}
+	for _, s := range stateLegend {
+		if !s.always && !inUse[s.Class] {
+			continue
+		}
+		word := s.Label
+		if s.Class == "needs_review" {
+			word = "review"
+		}
+		x = wfPut(legend, x, s.Glyph+" "+word+"  ", s.Col, false)
+	}
+	wfPut(legend, x+1, "a line down from a node runs to everything that waits on it", wfDim, false)
 	out = append(out, legend)
 	titles := blank()
 	wfPut(titles, gutter, "node", wfDim, false)
@@ -345,7 +352,8 @@ func renderTree(nodes map[string]*gnode, ready func(*gnode) bool, st *graphStats
 				cells[2*l+1] = wfCell{'─', gapCol[l], false}
 			}
 		}
-		dot, dotCol, state := treeNodeLook(n.status, ready(n))
+		lk := looks[ln.id]
+		dot, dotCol, state := []rune(lk.Glyph)[0], lk.Col, lk.Word
 		if 2*c < w {
 			cells[2*c] = wfCell{dot, dotCol, n.status == "running"}
 		}
@@ -412,14 +420,14 @@ func (p *treePane) key(k string, page int) bool {
 
 // treeRows draws the view's current nodes as the tree layout. It reads every
 // node, not the condensed ones: a folded group would hide the branches.
-func (v *view) treeRows(st *graphStats, title string, w int) [][]wfCell {
+func (v *view) treeRows(st *graphStats, title string, w int, now time.Time) [][]wfCell {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return renderTree(v.nodes, v.ready, st, title, w)
+	return renderTree(v.nodes, v.state, st, treeHead{title: title, dispatcher: dispatcherText(v.lease, now)}, w)
 }
 
 func (p *treePane) frame(v *view, st *graphStats, title string, w, h int, keys string) string {
-	rows := v.treeRows(st, title, w)
+	rows := v.treeRows(st, title, w, time.Now())
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	win, scroll := wfWindowHead(rows, h-1, p.scroll, treeHeaderRows)

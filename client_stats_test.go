@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func i64(n int64) *int64     { return &n }
@@ -61,25 +62,25 @@ func TestViewsDrawFigures(t *testing.T) {
 	ns, es := treePlan()
 	v := newView()
 	v.apply(ns, es)
-	tree := strings.Join(wfLines(v.treeRows(statsSample(), "plan", 120), false), "\n")
+	tree := strings.Join(wfLines(v.treeRows(statsSample(), "plan", 120, time.Now()), false), "\n")
 	for _, want := range []string{"ran 8m24s", "tokens", "cost", "model", "7m23s", "1.11M", "$1.30", "opus+1", "n/r"} {
 		if !strings.Contains(tree, want) {
 			t.Errorf("tree is missing %q:\n%s", want, tree)
 		}
 	}
-	narrow := strings.Join(wfLines(v.treeRows(statsSample(), "plan", 60), false), "\n")
+	narrow := strings.Join(wfLines(v.treeRows(statsSample(), "plan", 60, time.Now()), false), "\n")
 	if strings.Contains(narrow, "opus+1") {
 		t.Error("a 60-column tree has no room for the model column")
 	}
 	tl := wfSample()
 	tl.Nodes[0].NodeID = "context"
-	wide := strings.Join(wfLines(renderWaterfall(tl, statsSample(), "demo", 140, false), false), "\n")
+	wide := strings.Join(wfLines(renderWaterfall(tl, statsSample(), nil, "demo", 140, false), false), "\n")
 	for _, want := range []string{"ran 8m24s", "  wall", "   run", " tokens", "  wait", "  cost", " model", "7m23s", "1.11M", "$1.30", "opus+1"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("waterfall is missing %q:\n%s", want, wide)
 		}
 	}
-	small := wfLines(renderWaterfall(tl, statsSample(), "demo", 90, false), false)
+	small := wfLines(renderWaterfall(tl, statsSample(), nil, "demo", 90, false), false)
 	if strings.Contains(strings.Join(small, "\n"), "tokens ") && strings.Contains(small[wfHeaderRows-1], "tokens") {
 		t.Error("a 90-column waterfall keeps only the wall column")
 	}
@@ -88,7 +89,7 @@ func TestViewsDrawFigures(t *testing.T) {
 			t.Errorf("line %d is %d columns wide", i, n)
 		}
 	}
-	if without := strings.Join(wfLines(renderWaterfall(tl, nil, "demo", 140, false), false), "\n"); !strings.Contains(without, "not loaded") {
+	if without := strings.Join(wfLines(renderWaterfall(tl, nil, nil, "demo", 140, false), false), "\n"); !strings.Contains(without, "not loaded") {
 		t.Error("without stats the view must say the figures are not loaded")
 	}
 }
