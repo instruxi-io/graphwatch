@@ -159,3 +159,25 @@ func TestSnapshotUsage(t *testing.T) {
 		}
 	}
 }
+
+// The step a loop is cut at is counted as layer 1's prerequisite, so the view
+// leaves row 0 empty; a snapshot still starts at 0.
+func TestSnapshotLoopStartsAtLayerZero(t *testing.T) {
+	var nodes, edges []any
+	for i, id := range []string{"a", "b", "c"} {
+		nodes = append(nodes, map[string]any{"id": id, "key": id, "type": "task", "status": "active"})
+		edges = append(edges, map[string]any{"from_node_id": id, "to_node_id": []string{"b", "c", "a"}[i], "type": "requires"})
+	}
+	f := newFakeAPI(t, map[string]any{
+		"/graphs/g": map[string]any{"id": "g", "slug": "s"}, "/graphs/g/review": []any{},
+		"/graphs/g/nodes": nodes, "/graphs/g/edges": edges,
+	})
+	s, _ := readSnapshot(t, f, "g", "--json")
+	var got []int
+	for _, n := range s.Nodes {
+		got = append(got, n.Layer)
+	}
+	if !slices.Equal(got, []int{0, 1, 2}) {
+		t.Errorf("layers %v", got)
+	}
+}

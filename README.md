@@ -401,6 +401,7 @@ folding come from the layered view's own code.
   steps by state, every step of a folded group included; `verifying` and
   `cancelled` appear there only when a step is in them.
 - `layer` 0 is the top, `order` is left to right within a layer, both from 0.
+  A loop can leave the watch view's top row empty; a snapshot does not count it.
   An edge goes `from` the prerequisite `to` the step that needs it.
 - Only finished steps with nothing unfinished anywhere behind them fold, as in
   the watch view.

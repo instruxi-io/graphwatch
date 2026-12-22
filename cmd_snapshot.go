@@ -116,6 +116,10 @@ func takeSnapshot(ctx context.Context, c *client, graphID string, condenseAt int
 	defer v.mu.Unlock()
 	v.recondense("")
 	rows := v.arrange(layers(v.shown))
+	// A loop can leave the view's top row empty; layers here start at 0.
+	for len(rows) > 0 && len(rows[0]) == 0 {
+		rows = rows[1:]
+	}
 
 	s.Counts = map[string]int{}
 	for _, state := range snapshotCounted {
