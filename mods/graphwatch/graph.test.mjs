@@ -247,10 +247,10 @@ test("motion arrives on a new view, and none of it when the desktop asks for les
   later.length = 0;
   const view = open(small());
   size(view);
-  const stage = () => walk(view.render(cx)).find((e) => e.id_?.startsWith("stage-"));
-  assert.deepEqual(stage().calls.opacity, [0]);
+  // The drawing as a whole is never hidden while it arrives.
+  const stage = () => walk(view.render(cx)).find((e) => e.id_ === "stage");
+  assert.equal(stage().calls.opacity, undefined);
   later.at(-1).run(cx);
-  assert.deepEqual(stage().calls.opacity, [1]);
   // A step that changes state is ringed, then the ring is taken away.
   const s = small();
   s.nodes[1] = { ...s.nodes[1], state: "failed" };
@@ -270,7 +270,7 @@ test("motion arrives on a new view, and none of it when the desktop asks for les
   assert.ok(!running().some((e) => e.calls.frames || e.calls.loop));
   later.length = 0;
   view.update({ snapshot: { ...s, epoch: 2 }, still: true });
-  assert.deepEqual(stage().calls.opacity, [1]);
+  assert.equal(stage().calls.opacity, undefined);
   assert.equal(later.length, 0);
 });
 

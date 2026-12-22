@@ -412,8 +412,8 @@ export class PlanGraph extends View {
     }
     const chosen = this.selected ? detail(this.snapshot, plan, this.selected) : null;
     const body = h_flex().flex_1().min_h(0).w_full().items_stretch()
-      .child(h_flex().id(`stage-${this.gen}`).flex_1().min_w(0).min_h(0).items_stretch()
-        .opacity(this.from ? 0 : 1).transition("opacity", { duration: 260, easing: "ease-out" })
+      // Never faded in: a window in the background may not advance the fade, leaving it blank.
+      .child(h_flex().id("stage").flex_1().min_w(0).min_h(0).items_stretch()
         .child(this.mode === "layers" ? this.canvas(plan, t, light) : this.other(plan, t, light)));
     return root
       .child(this.header(t, light))
@@ -835,8 +835,9 @@ export class PlanGraph extends View {
       // A folded group opens on a click; its details are one arrow key away.
       .on_click((_e, cx) => (node.folded && this.unfold(node) ? cx.notify() : this.select(selected ? null : node.id, cx)))
       // The state's colour down the side, so a plan reads at a glance.
-      .child(div().absolute().left(0).top(0).w(Math.max(3, Math.round(4 * z))).h(box.h).bg(color)
-        .opacity(dimmed(node) ? 0.35 : 1));
+      // A card-sized left border, not a bar: a bar's square ends stick out of the rounded corners.
+      .child(div().absolute().left(-(selected ? 2 : 1)).top(-(selected ? 2 : 1)).w(box.w).h(box.h).rounded(round)
+        .border_l(Math.max(3, Math.round(4 * z))).border_color(color).opacity(dimmed(node) ? 0.35 : 1));
     const top = h_flex().w_full().gap(6 * z).items_center().text_size(Math.max(8, 12.5 * z))
       .child(this.mark(node, Math.max(9, 13 * z), color))
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(dimmed(node) ? t.muted : t.foreground)
