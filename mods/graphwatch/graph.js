@@ -552,7 +552,7 @@ export class PlanGraph extends View {
   // Light running along the edges into running steps.
   flows(edges, plan, color) {
     const layer = div().absolute().top(0).left(0).w(1).h(1);
-    if (this.still) return layer;
+    if (!this.moving()) return layer;
     for (const { segs, curve } of edges.slice(0, MAX_FLOWS)) {
       along(segs, curve).forEach(([x, y], i) => {
         layer.child(div().absolute().left(x - 7).top(y - 7).w(14).h(14).flex().items_center().justify_center()
@@ -587,9 +587,15 @@ export class PlanGraph extends View {
     return !this.still && (this.snapshot?.nodes?.length ?? 0) <= SMALL;
   }
 
+  // Whether dots run and marks turn: each tick redraws the whole window, so a big
+  // plan in Layers or Mycelium only glows.
+  moving() {
+    return !this.still && (this.breathes() || (this.mode !== "layers" && this.mode !== "mycelium"));
+  }
+
   // The mark of a running step turns.
   spin(mark) {
-    if (!this.still) mark.frames(SPIN, 240);
+    if (this.moving()) mark.frames(SPIN, 240);
     return mark;
   }
 
@@ -683,11 +689,6 @@ export class PlanGraph extends View {
         step.child(div().max_w(box.w).truncate().text_size(Math.max(8, 11 * k))
           .text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)));
       }
-      // Grown from the middle out, a layer at a time.
-      if (near.rows.length <= MAX_DOTS) {
-        step.id(`step-${node.id}`).opacity(this.from ? 0 : 1)
-          .transition("opacity", { duration: 320, delay: Math.min(900, box.row * 110), easing: "ease-out" });
-      }
       content.child(step);
     }
   }
@@ -735,15 +736,13 @@ export class PlanGraph extends View {
         .child(div().font_family(MARK_FONT).text_color(onTheme(look.color, light)).child(node?.folded ? FOLDED_MARK : look.mark))
         .child(div().min_w(0).truncate().text_color(entry.critical ? t.foreground : t.muted)
           .child(entry.critical ? `${entry.key} ★` : entry.key)));
-      entry.bars.forEach((b, i) => {
+      // Drawn at full size at once. A width that eases would replay on every reading
+      // while a step runs, and a window in the background may never finish it.
+      for (const b of entry.bars) {
         const thick = b.kind === "queued" ? 6 : 16;
-        const wide = Math.max(4, Math.min(b.w, bar - b.x));
-        const el = div().id(`bar-${this.gen}-${entry.id}-${i}`).absolute().left(left + b.x).top((h - thick) / 2)
-          .w(this.from ? 0 : wide).h(thick).rounded(thick / 2).bg(onTheme(SEGMENT_LOOK[b.kind].color, light))
-          .transition("width", { duration: 520, delay: Math.min(420, entry.index * 30), easing: "ease-out" });
-        if (b.live && this.breathes() && !this.from) el.loop("opacity", { from: 0.55, to: 1, period: 1600 });
-        row.child(el);
-      });
+        row.child(div().absolute().left(left + b.x).top((h - thick) / 2)
+          .w(Math.max(4, Math.min(b.w, bar - b.x))).h(thick).rounded(thick / 2).bg(onTheme(SEGMENT_LOOK[b.kind].color, light)));
+      }
       row.child(h_flex().absolute().left(left + bar + 8).top(0).h(h).items_center().text_color(t.dim).child(entry.time));
       content.child(row);
     }
@@ -766,9 +765,8 @@ export class PlanGraph extends View {
       const coming = fresh ? !this.flash.fading : this.from && entry.index < 30;
       const wait = fresh ? 0 : Math.min(360, entry.index * 24);
       const body = h_flex().id(`line-${this.gen}-${key}`).absolute().top(0).left(coming ? -18 : 0).w(plan.width).h(plan.size.rowH)
-        .px(12).gap(12).items_center().opacity(coming ? 0 : 1)
+        .px(12).gap(12).items_center()
         .transition("left", { duration: 280, delay: wait, easing: "ease-out" })
-        .transition("opacity", { duration: 280, delay: wait })
         .child(div().flex_shrink_0().w(128).font_family(MARK_FONT).text_color(t.dim).child(clock(entry.when)))
         .child(div().flex_shrink_0().w(12).h(12).rounded(6).bg(color).border(2).border_color(t.surface))
         .child(div().flex_shrink_0().w(180).truncate().font_semibold().child(entry.key))

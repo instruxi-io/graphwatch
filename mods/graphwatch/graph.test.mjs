@@ -261,17 +261,33 @@ test("motion arrives on a new view, and none of it when the desktop asks for les
   // The running step glows, and light runs into it.
   const running = () => walk(view.render(cx));
   assert.ok(running().some((e) => e.calls.frames) && running().some((e) => e.calls.loop));
-  // A big plan keeps the cheap motion only.
+  // A big plan only glows in Layers and Mycelium; Branch keeps its dots and marks.
   const big = open({ ...many(200), nodes: many(200).nodes.map((n, i) => (i ? n : { ...n, state: "running" })) });
   size(big);
-  const drawn = walk(big.render(cx));
-  assert.ok(drawn.some((e) => e.calls.frames) && !drawn.some((e) => e.calls.loop));
+  const moves = () => walk(big.render(cx)).some((e) => e.calls.frames || e.calls.loop);
+  for (const [id, moving] of [["layers", false], ["mycelium", false], ["branch", true]]) {
+    pick(big, id);
+    assert.equal(moves(), moving, id);
+  }
   view.update({ snapshot: s, still: true });
   assert.ok(!running().some((e) => e.calls.frames || e.calls.loop));
   later.length = 0;
   view.update({ snapshot: { ...s, epoch: 2 }, still: true });
   assert.equal(stage().calls.opacity, undefined);
   assert.equal(later.length, 0);
+});
+
+test("nothing starts out hidden, and Waterfall has nothing that redraws", () => {
+  const view = open(small());
+  size(view);
+  view.update({ snapshot: small(), view: "waterfall", timeline: history() });
+  const drawn = walk(view.render(cx));
+  assert.ok(!drawn.some((e) => e.calls.transition || e.calls.loop || e.calls.frames));
+  for (const id of ["mycelium", "activity"]) {
+    pick(view, id);
+    assert.ok(!walk(view.render(cx)).some((e) => e.calls.opacity?.[0] === 0), id);
+  }
+  later.length = 0;
 });
 
 test("arrows walk the lines of a log, both lines of one step", () => {
