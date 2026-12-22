@@ -23,6 +23,7 @@ const CLOSED = "graphwatch.closed";
 const TABS = "graphwatch.tabs"; // the graph tab of each endpoint and graph
 const FOCUS = "graphwatch.focus"; // the step a graph tab is asked to show
 const FOCUS_MS = 120000; // a tab opened this soon after the press still goes to it
+const SPACE_MS = 10000;
 const FOLDER = "graphwatch.folder"; // where workers work
 const VIEW = "graphwatch.view"; // how a graph tab draws
 const DRAFT = "graphwatch.draft"; // the plan being drafted from a description
@@ -108,7 +109,12 @@ export default class GraphWatch extends View {
       }
       this.redraw = true;
     };
-    if (this.pinned) this.graph = cx.new(PlanGraph, { snapshot: null, onSelect: this.onStep, onView: this.onView, view: this.mode });
+    // Told by the drawing what to read: an epoch, or finished steps unfolded.
+    this.onDraw = (change) => {
+      this.panel.redrawAs(change);
+      this.redraw = true;
+    };
+    if (this.pinned) this.graph = cx.new(PlanGraph, { snapshot: null, onSelect: this.onStep, onView: this.onView, onDraw: this.onDraw, view: this.mode });
     if (checking()) {
       if (this.pinned) this.graph.set_props({ snapshot: sampleGraph(this.panel), onSelect: this.onStep });
       else sample(this.panel);
@@ -142,6 +148,7 @@ export default class GraphWatch extends View {
       this.keys.focus();
     }
     this.takeFocus();
+    if (this.awaiting && !this.opening) this.openAwaited(where.spaces, now);
     if (visible && now - this.last >= POLL_MS && this.panel.due()) {
       this.last = now;
       cx.spawn(async (cx) => {
@@ -161,6 +168,19 @@ export default class GraphWatch extends View {
       this.redraw = true;
     }
     this.flush(cx);
+  }
+
+  /** An Open that had no space on this computer to go in. */
+  openAwaited(spaces, now) {
+    const { make, until } = this.awaiting;
+    if (spaces.some((s) => !s.machine)) {
+      this.awaiting = null;
+      this.launch(make);
+    } else if (now > until) {
+      this.awaiting = null;
+      this.openError = "No space on this computer could be made: make one, then Open again.";
+      this.redraw = true;
+    }
   }
 
   /** A graph tab says which tab it is in, so that Open can go back to it. */
@@ -196,13 +216,14 @@ export default class GraphWatch extends View {
     this.makeInputs();
     const read = this.pinned && this.panel.snapshot();
     const history = this.pinned ? this.panel.timeline() : null;
-    const drawn = read && `${read.text}\u0000${history?.text ?? ""}\u0000${history?.error ?? ""}`;
+    const drawn = read && `${read.text}\u0000${history?.text ?? ""}\u0000${history?.error ?? ""}\u0000${JSON.stringify(this.panel.drawing)}`;
     if (read && (drawn !== this.drawnText || this.focus)) {
       this.drawnText = drawn;
       const focus = this.focus ? this.focusStep(read.data) : null;
       this.focus = null;
       this.graph.set_props({
-        snapshot: read.data, onSelect: this.onStep, onView: this.onView, view: this.mode, focus,
+        snapshot: read.data, onSelect: this.onStep, onView: this.onView, onDraw: this.onDraw, view: this.mode, focus,
+        folds: this.panel.drawing,
         timeline: history?.data ?? null, timelineError: history?.error ?? "",
       });
     }
@@ -509,7 +530,11 @@ export default class GraphWatch extends View {
     this.redraw = true;
     try {
       const plan = await make();
-      if (plan?.error) this.openError = plan.error;
+      if (plan?.needsSpace) {
+        // Made now, and asked again once the app says it is there (pulse).
+        this.awaiting = { make, until: Date.now() + SPACE_MS };
+        run("space.new", { machine: "", name: "graphwatch" });
+      } else if (plan?.error) this.openError = plan.error;
       else if (plan) {
         // Over the window the tab would open behind this dialog.
         if (props()?.overlay) closeOverlay(props().overlay);

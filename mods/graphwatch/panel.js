@@ -22,8 +22,6 @@ const MOVED = "Where this would go has changed (Lite moved, or the endpoint was 
 
 export const NO_SNAPSHOT = "This graphwatch has no `snapshot` command, so it cannot draw a plan natively. Use Terminal view, or update graphwatch.";
 
-const NO_SPACE = "Open a space on this computer first: the graph tab goes in one.";
-
 const noSnapshot = (r) => /unknown command "snapshot"/.test(r.stderr);
 
 /** How often the dispatcher of the plan on screen is asked after. */
@@ -81,6 +79,7 @@ export class Panel {
     this.runBusy = "";
     this.importError = "";
     this.importing = false;
+    this.drawing = { epoch: 0, all: false, opened: [] }; // what the graph tab asks to see
     snapshots.delete(this);
     timelines.delete(this);
     if (this.pin) {
@@ -260,7 +259,7 @@ export class Panel {
   /** The graph tab's read: the drawing and its needs-you list in one. */
   async readSnapshot(graph, flags, gen) {
     const stamp = this.stamp;
-    const r = await this.graphwatch(m.snapshotArgs(graph, flags));
+    const r = await this.graphwatch(m.snapshotArgs(graph, flags, this.drawing));
     if (gen !== this.gen || stamp !== this.stamp) return;
     if (r.code !== 0) {
       this.failed(noSnapshot(r) ? NO_SNAPSHOT : m.said(r));
@@ -270,8 +269,10 @@ export class Panel {
     if (held?.text !== r.stdout) snapshots.set(this, (held = { text: r.stdout, data: JSON.parse(r.stdout) }));
     this.loaded = true;
     this.graphsError = "";
-    this.setItems(graph, { items: held.data.needs_you ?? [], at: this.host.now(), error: "" });
-    if (this.wantsTimeline) await this.readTimeline(graph, flags, gen);
+    // An earlier epoch asks nothing, and brings its own timeline.
+    this.setItems(graph, { items: held.data.history ? [] : held.data.needs_you ?? [], at: this.host.now(), error: "" });
+    if (held.data.history) timelines.set(this, { text: r.stdout, data: held.data.timeline ?? null, error: "" });
+    else if (this.wantsTimeline) await this.readTimeline(graph, flags, gen);
   }
 
   /** Read only while a view draws it. A failed read keeps the last one. */
@@ -290,6 +291,25 @@ export class Panel {
       timelines.set(this, next);
       this.changed();
     }
+  }
+
+  /**
+   * What the graph tab is to show: { epoch } (0: the current one), { all },
+   * { open: ids of finished steps } or { fold: one of those ids }.
+   */
+  redrawAs({ epoch, all, open, fold }) {
+    const d = this.drawing;
+    if (epoch !== undefined && epoch !== d.epoch) {
+      this.drawing = { epoch, all: d.all, opened: [] };
+      timelines.delete(this);
+      this.confirm = null;
+    } else if (all !== undefined) this.drawing = { ...d, all, opened: [] };
+    else if (open?.length) this.drawing = { ...d, opened: [...d.opened, open] };
+    else if (fold) this.drawing = { ...d, opened: d.opened.filter((ids) => !ids.includes(fold)) };
+    else return Promise.resolve();
+    this.stamp++; // what a read under way says is for the old choice
+    this.changed();
+    return this.tick();
   }
 
   setItems(graph, next) {
@@ -695,7 +715,8 @@ export class Panel {
     const tab = this.host.openTabs?.()[m.tabKey({ endpoint: endpoint.id, base: endpoint.base, keyFile: endpoint.keyFile, graph: graph.id })];
     if (m.isGraphTab(tab, name, spaces, panes)) return { name: "tab.select", args: { id: tab } };
     const plan = m.graphPlan({ endpoint, graph: graph.id, name }, spaces);
-    return plan ?? { error: NO_SPACE };
+    // With no space on this computer the caller makes one and asks again.
+    return plan ?? { needsSpace: true };
   }
 
   /** The command that opens the selected graph's live view, or { error }. */

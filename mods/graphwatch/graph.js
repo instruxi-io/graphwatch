@@ -23,6 +23,7 @@ import {
   VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
 } from "./graph-views.js";
 
+const dimmed = (node) => node.state === "waiting" || node.state === "not_run";
 const titled = (node) => node.title && node.title !== nodeName(node)
   ? `${nodeName(node)}: ${node.title}` : nodeName(node);
 const SIDE = 280;
@@ -79,6 +80,8 @@ export class PlanGraph extends View {
     const snapshot = props?.snapshot ?? null;
     this.onSelect = props?.onSelect ?? null;
     this.onView = props?.onView ?? null;
+    this.onDraw = props?.onDraw ?? null;
+    this.folds = props?.folds ?? { epoch: 0, all: false, opened: [] };
     if (props?.view) this.mode = viewId(props.view);
     const had = this.timeline && this.laid?.list;
     this.timelineError = props?.timelineError ?? "";
@@ -87,11 +90,24 @@ export class PlanGraph extends View {
     held.get(this).snapshot = snapshot;
     const other = key !== this.key;
     this.key = key;
+    if (other) this.picking = false;
     // Another plan's history is not this one's.
     held.get(this).timeline = props?.timeline ?? (other ? null : this.timeline);
     // Another plan or epoch starts afresh. A refresh of the same one keeps the
     // scroll, and the selection for as long as its step is there.
     if (other || !snapshot?.nodes?.some((n) => n.id === this.selected)) this.selected = null;
+    // A group just opened or folded: the step, or the group now holding it, is selected.
+    if (this.next && !other) {
+      const found = snapshot?.nodes?.find((n) => n.id === this.next || n.folded?.members?.includes(this.next));
+      if (found && (found.id === this.next) === this.wantOpen) {
+        this.selected = found.id;
+        this.next = null;
+        this.build();
+        const box = this.laid?.at.get(found.id);
+        if (box && this.width) this.goTo(this.showing(box));
+        this.onSelect?.(this.selected);
+      }
+    }
     this.build();
     if (other) {
       this.want = null;
@@ -230,10 +246,37 @@ export class PlanGraph extends View {
     cx.notify();
   }
 
+  node_(id) {
+    return this.snapshot?.nodes?.find((n) => n.id === id);
+  }
+
+  // Draws a folded group's steps.
+  unfold(node) {
+    const ids = node?.folded?.members;
+    if (!ids?.length || !this.onDraw) return false;
+    this.next = ids[0];
+    this.wantOpen = true;
+    this.onDraw({ open: ids });
+    return true;
+  }
+
+  // Folds again the opened group a step belongs to.
+  refold(id) {
+    if (!this.onDraw || !this.folds.opened.some((ids) => ids.includes(id))) return false;
+    this.next = id;
+    this.wantOpen = false;
+    this.onDraw({ fold: id });
+    return true;
+  }
+
   onKey(e, cx) {
     const m = e.modifiers;
     if (m?.control || m?.alt || m?.platform || m?.shift) return;
-    if (e.key === "escape" && this.selected) {
+    if (e.key === "enter" && this.selected) {
+      if (!this.unfold(this.node_(this.selected))) return;
+    } else if (e.key === "x" && this.selected) {
+      if (!this.refold(this.selected)) return;
+    } else if (e.key === "escape" && this.selected) {
       this.select(null, cx);
     } else if (this.laid?.list) {
       if (!this.walk(e.key, cx)) return;
@@ -307,7 +350,18 @@ export class PlanGraph extends View {
         .child(div().text_color(t.muted).child(`${c.count} ${c.label}`)));
     const title = h_flex().gap(10).items_center().w_full()
       .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(s.graph?.title || s.graph?.id || "plan"));
-    if (s.epoch) title.child(div().text_color(t.dim).child(`epoch ${s.epoch}`));
+    const button = (id, label, on, active) => div().id(id).px(7).rounded(4).border(1).cursor_pointer()
+      .border_color(active ? t.accent : t.border).text_color(t.foreground)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+    const epochs = s.epochs ?? [];
+    if (epochs.length > 1 && this.onDraw) {
+      title.child(button("epoch", `epoch ${s.epoch} ${this.picking ? "▴" : "▾"}`, () => { this.picking = !this.picking; }, s.history));
+    } else if (s.epoch) title.child(div().text_color(t.dim).child(`epoch ${s.epoch}`));
+    const groups = s.nodes?.some((n) => n.folded) || this.folds.all || this.folds.opened.length;
+    if (groups && this.onDraw) {
+      title.child(button("show-all", this.folds.all ? "Fold finished" : "Show all steps",
+        () => this.onDraw({ all: !this.folds.all }), this.folds.all));
+    }
     const step = (id, label, by) => div().id(id).px(7).rounded(4).border(1).border_color(t.border).cursor_pointer()
       .text_color(zoomed(this.scale, by) === this.scale || zoomed(this.scale, by) < this.floor ? t.dim : t.foreground)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.setZoom(by, cx)).child(label);
@@ -324,10 +378,29 @@ export class PlanGraph extends View {
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.setView(v.id, cx))
       .child(v.label)));
-    return v_flex().w_full().px(12).py(8).gap(5).border_b(1).border_color(t.border)
-      .child(title)
-      .child(views)
-      .child(h_flex().flex_wrap().gap(12).children(counts));
+    const head = v_flex().w_full().px(12).py(8).gap(5).border_b(1).border_color(t.border).child(title);
+    if (this.picking) {
+      head.child(v_flex().id("epoch-list").w_full().max_h(150).overflow_y_scroll().gap(1)
+        .children(epochs.map((e) => h_flex().id(`epoch-${e.epoch}`).w_full().flex_none().gap(10).px(8).py(2).rounded(4)
+          .cursor_pointer().hover((h) => h.bg(t.hover))
+          .when(e.epoch === s.epoch, (el) => el.bg(t.selected))
+          .on_click((_e, cx) => {
+            this.picking = false;
+            this.onDraw({ epoch: e.current ? 0 : e.epoch });
+            cx.notify();
+          })
+          .child(div().w(90).flex_shrink_0().child(e.current ? `${e.epoch} · current` : `${e.epoch}`))
+          .child(div().w(150).flex_shrink_0().text_color(t.dim).child(String(e.started_at ?? "").slice(0, 16).replace("T", " ")))
+          .child(div().w(150).flex_shrink_0().text_color(t.muted)
+            .child(e.stats ? `${e.stats.done}/${e.stats.nodes} done, ${e.stats.failed} failed` : ""))
+          .child(div().min_w(0).truncate().text_color(t.dim).child(e.start_reason ?? "")))));
+    }
+    head.child(views);
+    if (s.history) {
+      head.child(div().w_full().text_color(onTheme("#fabe3c", light)).child(
+        `Past epoch ${s.epoch}, read-only. Steps are the plan's current ones, each as its last run of that epoch left it; nothing here can be answered.`));
+    }
+    return head.child(h_flex().flex_wrap().gap(12).children(counts));
   }
 
   canvas(plan, t, light) {
@@ -419,7 +492,7 @@ export class PlanGraph extends View {
         .child(this.mark(node, Math.max(9, 14 * z), color)));
       const words = h_flex().absolute().left(box.text).top(0).h(box.h).w(Math.max(1, plan.width - box.text - 10))
         .gap(8).items_center()
-        .child(div().min_w(0).truncate().text_color(node.state === "waiting" ? t.muted : t.foreground).child(nodeName(node)))
+        .child(div().min_w(0).truncate().text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)))
         .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(node.title && node.title !== nodeName(node) ? node.title : ""))
         .child(div().flex_shrink_0().text_color(color).child(node.folded ? "done, folded" : look.label));
       if (box.hidden) words.child(div().flex_shrink_0().text_color(t.dim).child(`+${box.hidden} not drawn`));
@@ -453,7 +526,7 @@ export class PlanGraph extends View {
       const look = stateLook(node.folded ? "done" : node.state);
       const color = onTheme(look.color, light);
       const selected = node.id === this.selected;
-      const quiet = node.state === "waiting" || node.state === "done";
+      const quiet = dimmed(node) || node.state === "done";
       const ring = h_flex().w(dot).h(dot).rounded(dot / 2).items_center().justify_center()
         .border(selected ? 2 : 1).border_color(selected ? t.accent : quiet ? t.border : color)
         .bg(selected ? t.selected : t.raised);
@@ -467,7 +540,7 @@ export class PlanGraph extends View {
         .child(ring);
       if (k >= LABELS_FROM) {
         step.child(div().max_w(box.w).truncate().text_size(Math.max(8, 11 * k))
-          .text_color(node.state === "waiting" ? t.muted : t.foreground).child(nodeName(node)));
+          .text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)));
       }
       content.child(step);
     }
@@ -574,7 +647,7 @@ export class PlanGraph extends View {
     const look = stateLook(node.folded ? "done" : node.state);
     const color = onTheme(look.color, light);
     const selected = node.id === this.selected;
-    const quiet = node.state === "waiting" || node.state === "done";
+    const quiet = dimmed(node) || node.state === "done";
     const mark = div().font_family(MARK_FONT).text_size(Math.max(9, 14 * z)).text_color(color)
       .child(node.folded ? FOLDED_MARK : look.mark);
     if (node.state === "running") mark.id(`mark-${node.id}`).loop("opacity", { from: 0.35, to: 1, period: 1400 });
@@ -586,9 +659,10 @@ export class PlanGraph extends View {
       .bg(selected ? t.selected : t.raised).cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`)
-      .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
+      // A folded group opens on a click; its details are one arrow key away.
+      .on_click((_e, cx) => (node.folded && this.unfold(node) ? cx.notify() : this.select(selected ? null : node.id, cx)))
       .child(mark)
-      .child(div().min_w(0).truncate().text_color(node.state === "waiting" ? t.muted : t.foreground)
+      .child(div().min_w(0).truncate().text_color(dimmed(node) ? t.muted : t.foreground)
         .child(nodeName(node)));
     if (needsWord(node.state)) el.child(div().flex_shrink_0().font_semibold().text_color(color).child(look.label));
     if (node.kind === "gate") el.border_dashed();
@@ -641,6 +715,11 @@ export class PlanGraph extends View {
     if (node.folded) {
       list.child(div().pt(8).text_color(t.muted)
         .child(`${node.folded.count} finished steps, drawn as one.`));
+      list.child(div().id("unfold").pt(4).cursor_pointer().text_color(t.accent)
+        .on_click((_e, cx) => { this.unfold(node); cx.notify(); }).child("Open these steps (Enter)"));
+    } else if (this.folds.opened.some((ids) => ids.includes(node.id))) {
+      list.child(div().id("refold").pt(8).cursor_pointer().text_color(t.accent)
+        .on_click((_e, cx) => { this.refold(node.id); cx.notify(); }).child("Fold these steps again (x)"));
     }
     return div().w(SIDE).flex_shrink_0().min_h(0).border_l(1).border_color(t.border).bg(t.chrome)
       .child(list);

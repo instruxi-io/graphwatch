@@ -285,7 +285,7 @@ move the cursor or clear your screen; `--json` output is untouched.
 | `graphwatch tail` | follow a graph's event stream as text; `--cursor` resumes from a cursor, `--save-cursor` resumes next run | `graphwatch tail --save-cursor <graph>` |
 | `graphwatch tree` | a graph as a git-style tree, printed once: one node per line with branch and merge rails; `--cols` sets the columns | `graphwatch tree <graph>` |
 | `graphwatch waterfall` | a graph's timeline as a waterfall, like a browser's network panel: one row per node on a shared time axis, `░` queued, `█` work (agent or person), `▒` waiting on a person, `◆` on the critical path; long idle stretches fold to one `┊` column unless `--linear`; `--follow` keeps it live, re-reading every `--interval` seconds (default 5); `--width` sets the columns when printing once; `--json` prints the service's timeline | `graphwatch waterfall --follow <graph>` |
-| `graphwatch snapshot` | a graph as the layered view draws it on opening, for a program that draws it itself: each step's state, layer and place, the edges, counts and what needs you (see [Snapshot](#snapshot)); `--condense` folds finished groups of at least that many steps (default 8, `0` keeps every step); takes no `--limit` | `graphwatch snapshot <graph> --json` |
+| `graphwatch snapshot` | a graph as the layered view draws it on opening, for a program that draws it itself: each step's state, layer and place, the edges, counts and what needs you (see [Snapshot](#snapshot)); `--condense` folds finished groups of at least that many steps (default 8, `0` keeps every step), `--open` keeps the steps or groups named (ids, comma separated) unfolded, `--epoch` draws an earlier epoch from its runs; takes no `--limit` | `graphwatch snapshot <graph> --json` |
 | `graphwatch help` | list commands, or describe one | `graphwatch help runs` |
 
 Output below is copied from a real run against a local fake API (ids shortened,
@@ -419,7 +419,15 @@ folding come from the layered view's own code.
 - `needs_you` is the list `inbox --json` prints.
 - `kind` is `gate` for a gate and `task` for every other step. The
   dispatcher's lease is not a step and is left out.
-- `epoch` is 0 when the server serves no epochs.
+- `epoch` is the one drawn and `current_epoch` the plan's; both are 0 when the
+  server serves no epochs. `epochs` is the list, newest first, as
+  `epochs --json` prints it.
+- `--epoch n` for an earlier epoch sets `history`. No server keeps a past
+  epoch's plan or its questions, only its runs. So it shows the steps the plan
+  has now (those added after that epoch ended are left out), each as its last
+  run of the epoch left it: `done`, `failed`, `cancelled` or `not_run`.
+  `needs_you` is empty, and `timeline` holds those runs in the shape of
+  `waterfall --json`, without queued and waiting stretches.
 - The graph, the needs-you list, the nodes and the edges are separate reads, so
   a plan that moves between them can show one step ahead of another.
 - A watch view can order the steps within a layer differently from a snapshot:

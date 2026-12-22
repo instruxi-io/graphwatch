@@ -16,6 +16,7 @@ export const STATES = [
   { state: "over_cap", mark: "▲", color: "#f56e5a", label: "over cap" },
   { state: "verifying", mark: "◌", color: "#aa8cfa", label: "verifying" },
   { state: "cancelled", mark: "⊘", color: "#5a5c68", label: "cancelled" },
+  { state: "not_run", mark: "○", color: "#5c6276", label: "not run" },
 ];
 const ALIASES = { needs_review: "review" };
 export const FOLDED_MARK = "◆";
@@ -223,7 +224,8 @@ export function headerCounts(snapshot) {
     const name = ALIASES[k] ?? k;
     sum.set(name, (sum.get(name) ?? 0) + v);
   }
-  const out = STATES.filter((s) => s.always || sum.get(s.state)).map((s) => ({ ...s, count: sum.get(s.state) ?? 0 }));
+  // An earlier epoch counts only what it has.
+  const out = STATES.filter((s) => (s.always && !snapshot?.history) || sum.get(s.state)).map((s) => ({ ...s, count: sum.get(s.state) ?? 0 }));
   for (const [k, v] of sum) {
     if (v && !STATES.some((s) => s.state === k)) out.push({ ...stateLook(k), count: v });
   }
