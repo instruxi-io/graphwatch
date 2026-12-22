@@ -4,8 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { small, forty } from "./graph-samples.js";
+import { SIZE, sized } from "./graph-layout.js";
 
-const scrolled = [], timers = [];
+const scrolled = [], timers = [], later = [];
 const at = { x: 0, y: 0 };
 globalThis.stubs = { scrolled, at };
 const element = () => {
@@ -53,7 +54,7 @@ registerHooks({
 const { PlanGraph } = await import("./graph.js");
 
 let notified = 0;
-const cx = { notify() { notified++; }, focus_handle: () => ({ focus() {}, is_focused: () => true }), timer: { every: (_ms, run) => timers.push(run) } };
+const cx = { notify() { notified++; }, focus_handle: () => ({ focus() {}, is_focused: () => true }), timer: { every: (_ms, run) => timers.push(run), after: (ms, run) => later.push({ ms, run }) } };
 const walk = (el, out = []) => (out.push(el), el.children_.forEach((c) => walk(c, out)), out);
 const find = (view, id) => walk(view.render(cx)).find((e) => e.id_ === id);
 const words = (view) => walk(view.render(cx)).flatMap((e) => e.text);
@@ -79,7 +80,9 @@ test("header and every step are drawn", () => {
   }
   for (const n of small().nodes) assert.ok(all.includes(n.key), n.key);
   assert.ok(!words(open({ ...small(), epoch: 0 })).includes("epoch 0"));
-  assert.equal(walk(open(forty()).render(cx)).filter((e) => e.id_?.startsWith("step-")).length, 40);
+  const tall = open(forty());
+  size(tall, 1280, 2000);
+  assert.equal(steps(tall).length, 40);
 });
 
 test("a click opens the side area, a second closes it, a refresh keeps it", () => {
@@ -117,7 +120,7 @@ test("a 1000-step plan draws a screenful, and follows the scrolling", () => {
   assert.ok(steps(view).includes("n0") && !steps(view).includes("n800"));
   timers.at(-1)(cx);
   notified = 0;
-  at.y = 9200;
+  at.y = 100 * SIZE.rowH;
   timers.at(-1)(cx);
   assert.equal(notified, 1);
   assert.ok(steps(view).includes("n800"));
@@ -139,7 +142,7 @@ test("a selected step that a refresh takes away is let go", () => {
   view.update({ snapshot: { ...s, nodes: s.nodes.filter((n) => n.id !== "signoff") } });
   assert.equal(view.selected, null);
   // Laid out over the whole width again, not beside a side area that is gone.
-  assert.deepEqual(walk(view.render(cx)).find((e) => e.id_ === "step-plan").calls.left, open_at_full(s));
+  assert.deepEqual(walk(view.render(cx)).find((e) => e.id_ === "step-plan").calls.left, open_at_full({ ...s, nodes: s.nodes.filter((n) => n.id !== "signoff") }));
 });
 
 test("zoom keeps the middle of the view where it was", () => {
@@ -150,7 +153,7 @@ test("zoom keeps the middle of the view where it was", () => {
   at.y = 2000;
   find(view, "zoom-out").handlers.on_click({}, cx);
   const height = 780 - 80, rows = 50;
-  const want = (2000 + height / 2) * ((rows * 83) / (rows * 92)) - height / 2;
+  const want = (2000 + height / 2) * ((rows * sized(0.9).rowH) / (rows * SIZE.rowH)) - height / 2;
   assert.ok(Math.abs(marker(view).calls.top[0] - want) < 2, `${marker(view).calls.top[0]} ${want}`);
   Object.assign(at, { x: 0, y: 0 });
 });
@@ -173,7 +176,7 @@ test("a large plan is not held where the app would count it", () => {
 test("the zoom buttons resize the steps and stop at the ends", () => {
   const view = open(small());
   find(view, "zoom-in").handlers.on_click({}, cx);
-  assert.equal(view.zoom, 1);
+  assert.equal(view.scale, 1);
   for (let i = 0; i < 9; i++) find(view, "zoom-out").handlers.on_click({}, cx);
   assert.equal(view.zoom, 0.5);
   assert.ok(words(view).includes("50%"));
@@ -181,6 +184,7 @@ test("the zoom buttons resize the steps and stop at the ends", () => {
 
 test("a folded group says how many steps it holds", () => {
   const view = open(forty());
+  size(view, 1280, 2000);
   find(view, "step-group:old-1").handlers.on_click({}, cx);
   assert.ok(words(view).includes("12 finished steps, drawn as one."));
 });
@@ -235,8 +239,39 @@ test("every view draws and selects a step, and the pick is passed on", () => {
   view.update({ snapshot: small(), onView: (id) => picked.push(id) });
   assert.ok(find(view, "bar-schema"), "a refresh without the timeline keeps it");
   pick(view, "activity");
-  assert.ok(find(view, "log-0"));
+  assert.ok(walk(view.render(cx)).some((e) => e.id_?.startsWith("log-schema|")));
   assert.deepEqual(picked, ["branch", "mycelium", "waterfall", "activity"]);
+});
+
+test("motion arrives on a new view, and none of it when the desktop asks for less", () => {
+  later.length = 0;
+  const view = open(small());
+  size(view);
+  const stage = () => walk(view.render(cx)).find((e) => e.id_?.startsWith("stage-"));
+  assert.deepEqual(stage().calls.opacity, [0]);
+  later.at(-1).run(cx);
+  assert.deepEqual(stage().calls.opacity, [1]);
+  // A step that changes state is ringed, then the ring is taken away.
+  const s = small();
+  s.nodes[1] = { ...s.nodes[1], state: "failed" };
+  view.update({ snapshot: s });
+  assert.ok(walk(view.render(cx)).some((e) => e.id_ === "flash-1-schema"));
+  for (const t of later.splice(0)) t.run(cx);
+  assert.ok(!walk(view.render(cx)).some((e) => e.id_?.startsWith("flash-")));
+  // The running step glows, and light runs into it.
+  const running = () => walk(view.render(cx));
+  assert.ok(running().some((e) => e.calls.frames) && running().some((e) => e.calls.loop));
+  // A big plan keeps the cheap motion only.
+  const big = open({ ...many(200), nodes: many(200).nodes.map((n, i) => (i ? n : { ...n, state: "running" })) });
+  size(big);
+  const drawn = walk(big.render(cx));
+  assert.ok(drawn.some((e) => e.calls.frames) && !drawn.some((e) => e.calls.loop));
+  view.update({ snapshot: s, still: true });
+  assert.ok(!running().some((e) => e.calls.frames || e.calls.loop));
+  later.length = 0;
+  view.update({ snapshot: { ...s, epoch: 2 }, still: true });
+  assert.deepEqual(stage().calls.opacity, [1]);
+  assert.equal(later.length, 0);
 });
 
 test("arrows walk the lines of a log, both lines of one step", () => {

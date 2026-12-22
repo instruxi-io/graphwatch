@@ -13,6 +13,7 @@ import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
 import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
 import { PlanGraph } from "./graph.js";
+import { reducedMotion } from "./motion.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
 import { itemsFor } from "./graph-layout.js";
 import { button, pill, stepSections } from "./cards.js";
@@ -60,6 +61,9 @@ export default class GraphWatch extends View {
     this.cursor = ""; // the row the keys are on
     this.tookKeys = false;
     this.pulses = 0;
+    this.still = false;
+    this.askGen = 0; // which dialog, so each one fades in afresh
+    this.askFrom = false;
     this.inFilter = false;
     const host = {
       exec: (cmd, args, opts) => exec(cmd, args, opts),
@@ -133,6 +137,12 @@ export default class GraphWatch extends View {
       this.makeInputs();
       return;
     }
+    cx.spawn(async () => {
+      if (!(await reducedMotion(host.exec))) return;
+      this.still = true;
+      this.drawnText = null;
+      this.redraw = true;
+    });
     // One clock: it wakes sleepers, redraws what changed, and reads again every
     // few seconds while somebody can see the panel. A task has to own the
     // context it notifies with, so the panel only raises a flag.
@@ -245,6 +255,7 @@ export default class GraphWatch extends View {
       const focus = this.focus ? this.focusStep(read.data) : null;
       this.focus = null;
       this.graph.set_props({
+        still: this.still,
         snapshot: read.data, onSelect: this.onStep, onView: this.onView, onDraw: this.onDraw, view: this.mode, focus,
         folds: this.panel.drawing,
         timeline: history?.data ?? null, timelineError: history?.error ?? "",
@@ -807,7 +818,15 @@ export default class GraphWatch extends View {
   /** The open question as a dialog over the dimmed view, or null. No key confirms it. */
   renderModal(t) {
     const body = this.panel.confirm ? this.renderConfirm(t) : this.renderAsk(t);
-    if (!body) return null;
+    if (!body) {
+      this.askShown = false;
+      return null;
+    }
+    if (!this.askShown) {
+      this.askShown = true;
+      this.askGen++;
+      this.askFrom = !this.still;
+    }
     // Stopped here, a press or a wheel does not reach the list or drawing underneath.
     const hold = (_e, cx) => cx.stop_propagation();
     return div().id("ask").absolute().inset_0().track_focus(this.modalKeys)
@@ -817,8 +836,11 @@ export default class GraphWatch extends View {
         cx.stop_propagation();
         this.act(cx, () => this.cancelAsk());
       })
-      .child(div().absolute().inset_0().bg(t.background).opacity(0.75))
-      .child(v_flex().absolute().inset_0().items_center().justify_center().p(16)
+      .child(div().id(`dim-${this.askGen}`).absolute().inset_0().bg(t.background)
+        .opacity(this.askFrom ? 0 : 0.75).transition("opacity", 180))
+      .child(v_flex().id(`lift-${this.askGen}`).absolute().left(0).top(this.askFrom ? 14 : 0).w_full().h_full()
+        .items_center().justify_center().p(16).opacity(this.askFrom ? 0 : 1)
+        .transition("opacity", 200).transition("top", { duration: 200, easing: "ease-out" })
         .child(v_flex().id("modal").w_full().max_w(480).max_h_full().overflow_y_scroll()
           .rounded(16).border(1).border_color(t.accent).bg(t.raised).child(body)));
   }
@@ -1004,7 +1026,7 @@ export default class GraphWatch extends View {
         .child(this.button("terminal", "Terminal view", t, () => this.terminal())));
     if (total) {
       head.child(div().w_full().h(5).rounded(3).bg(t.border).overflow_hidden()
-        .child(div().h_full().rounded(3).bg(t.ansi6).w(Math.max(0, Math.round((this.width - (this.width < NARROW ? 0 : LIST) - 32) * done / total)))))
+        .child(div().id(`done-${graph.id}`).h_full().rounded(3).bg(t.ansi6).transition("width", { duration: 400, easing: "ease-out" }).w(Math.max(0, Math.round((this.width - (this.width < NARROW ? 0 : LIST) - 32) * done / total)))))
         .child(h_flex().w_full().flex_wrap().gap(12).children(counts.map((s) => h_flex().flex_none().gap(4)
           .child(div().text_color(t[s.color]).child(s.mark))
           .child(div().text_color(t.muted).child(`${s.n} ${s.label}`)))));
@@ -1054,7 +1076,12 @@ export default class GraphWatch extends View {
     return root;
   }
 
-  render() {
+  render(cx) {
+    // One timer turns a dialog's starting place into its resting one.
+    if (this.askFrom && this.armed !== this.askGen) {
+      this.armed = this.askGen;
+      cx.timer.after(40, (cx) => { this.askFrom = false; cx.notify(); });
+    }
     const t = theme();
     if (this.pinned) return this.renderGraphTab(t);
     const p = this.panel;

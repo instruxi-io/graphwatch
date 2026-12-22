@@ -164,7 +164,20 @@ not zero, and zoom where the view has it.
 
 Activity is made from the run history in the plan's timeline; it is not the
 live event stream. Waterfall and Activity read `graphwatch waterfall` as well.
-Zoom is for Layers and Branch.
+Zoom is for Layers and Branch; until you use it, a short plan is drawn larger to
+fill the tab.
+
+### Motion
+
+A new plan, view or folding fades in (Mycelium grows from the middle, Waterfall
+bars grow, Activity lines slide in). A running step glows and breathes, light
+runs along the edges into it (past 40 steps only the mark and the light move,
+to spare the processor), and a step that changes state is ringed for a
+moment. Dialogs fade in. A plan with nothing running is still. If the desktop
+has animations turned off (GNOME) or Reduce motion on (macOS), nothing moves;
+the setting is read when the tab opens.
+
+A plan with a running step redraws the window while it is on screen.
 
 A large plan's finished steps are drawn as one (`×10 done`). Click it, or select
 it and press Enter, to draw them; x on one of them folds them again. **Show all
