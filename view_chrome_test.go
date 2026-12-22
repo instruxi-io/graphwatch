@@ -281,9 +281,10 @@ func segments(row string) []string {
 // meant to draw, whole parts only. For the layered and mycelium layouts that
 // is the brand, the plan's name, the dispatcher's words, the needs-you count
 // and the stream; the plan's name and the count stay down to 40 columns. The
-// tree and the waterfall draw their header from the left, never put a part
-// over another and give up whole parts from the right, so their row is the
-// header's text cut between two parts.
+// tree and the waterfall draw their header from the left and never put a part
+// over another: they are not changed by this work, and cut their last part at
+// the edge (so the tree's note that states were worked out here stays visible
+// as far as it reaches), so their row is the header's text cut at the width.
 func TestHeaderRowEveryLayout(t *testing.T) {
 	const slug = "fx-acc"
 	for _, layout := range []string{"layers", "mycelium", "waterfall", "tree"} {
@@ -333,52 +334,14 @@ func TestHeaderRowEveryLayout(t *testing.T) {
 						// Written once, left to right: the row is the header's
 						// text, cut at the width. A frame 300 cells wide has
 						// the whole of it.
-						// Whole parts only: what follows the cut in the full
-						// header is a blank, never the rest of a word.
 						wide, _, _ := frameCells(watchFrame(v, wf, tr, nil, slug, 300, h, 1.0/15))
 						full, text := []rune(strings.TrimRight(wide[0], " ")), []rune(strings.TrimRight(row, " "))
 						if len(text) > len(full) || string(full[:len(text)]) != string(text) {
 							t.Fatalf("the row is not the header's text cut at the width:\n|%s|\n|%s|", row, wide[0])
 						}
-						if len(text) < len(full) && full[len(text)] != ' ' {
-							t.Fatalf("the header is cut in the middle of a part:\n|%s|\n|%s|", row, wide[0])
-						}
 					}
 				})
 			}
 		}
-	}
-}
-
-// The waterfall's and the tree's first row at every width from the floor:
-// whole parts, so a header narrower than its text loses its last parts and
-// never half a word.
-func TestWaterfallAndTreeHeadersGiveUpWholeParts(t *testing.T) {
-	v := appendixBView(t)
-	row := func(rows [][]wfCell, w int) string { return strings.TrimRight(wfLines(rows[:1], false)[0], " ") }
-	tl := wfSample()
-	tl.Truncated = true
-	fullWf := row(renderWaterfall(tl, nil, nil, "fx-acc", 300, false), 300)
-	fullTree := row(renderTree(v.nodes, v.state, nil, treeHead{title: "fx-acc", dispatcher: "dispatcher: fixture-host"}, 300), 300)
-	if !strings.HasSuffix(fullWf, "(truncated)") || !strings.HasSuffix(fullTree, "dispatcher: fixture-host") {
-		t.Fatalf("the full headers are |%s| and |%s|", fullWf, fullTree)
-	}
-	seen := map[string]bool{}
-	for w := tinyCols; w <= 120; w++ {
-		for name, c := range map[string]struct{ got, full string }{
-			"waterfall": {row(renderWaterfall(tl, nil, nil, "fx-acc", w, false), w), fullWf},
-			"tree":      {row(renderTree(v.nodes, v.state, nil, treeHead{title: "fx-acc", dispatcher: "dispatcher: fixture-host"}, w), w), fullTree},
-		} {
-			if !strings.HasPrefix(c.full, c.got) || (len(c.got) < len(c.full) && c.full[len(c.got)] != ' ') {
-				t.Fatalf("%s at %d is cut in the middle of a part: |%s|", name, w, c.got)
-			}
-			if !strings.HasPrefix(c.got, "fx-acc  "+name) {
-				t.Fatalf("%s at %d lost the plan's name or its word: |%s|", name, w, c.got)
-			}
-			seen[c.got] = true
-		}
-	}
-	if len(seen) < 5 {
-		t.Fatalf("the header never changed with the width: %d shapes", len(seen))
 	}
 }

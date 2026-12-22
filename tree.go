@@ -241,15 +241,13 @@ func renderTree(nodes map[string]*gnode, look func(*gnode) stepState, st *graphS
 	var out [][]wfCell
 	head := blank()
 	x := wfPut(head, 0, wfClip(clean(hd.title), w/3), wfText, true)
-	parts := []wfPart{{"  tree", wfDim, false}, {fmt.Sprintf("  %d nodes", len(rowOf)), wfDim, false},
-		{fmt.Sprintf("  %d done", doneAll), wfDim, false}, {fmt.Sprintf("  %d steps", len(steps)), wfDim, false}}
+	x = wfPut(head, x, fmt.Sprintf("  tree  %d nodes  %d done  %d steps", len(rowOf), doneAll, len(steps)), wfDim, false)
 	if hd.dispatcher != "" {
-		parts = append(parts, wfPart{"  " + hd.dispatcher, wfDim, false})
+		x = wfPut(head, x, "  "+hd.dispatcher, wfDim, false)
 	}
 	if derived {
-		parts = append(parts, wfPart{"  · " + derivedNote, wfDim, false})
+		wfPut(head, x, "  · "+derivedNote, wfDim, false)
 	}
-	wfPutParts(head, x, parts...)
 	out = append(out, head)
 	spent := blank()
 	if line := st.totalsLine(); line != "" {

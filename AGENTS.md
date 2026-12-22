@@ -148,9 +148,11 @@ and say so in the commit.
     dispatcher's words; a stream that is down keeps its word longer) and the
     plan's name is shortened with an ellipsis last, so the name and the
     needs-you count stay down to 40 columns. The tree's and the waterfall's
-    first row is written by `wfPutParts`, whole parts or nothing. A new
-    part of a header goes through one of them and its tests
-    (`view_chrome_test.go`).
+    first row is written from the left and cut at the edge, so it never
+    overprints; it is left as it is, because the tree's note that states were
+    worked out here (rule 2) must stay on the row as far as the row reaches.
+    A new part of the layered or mycelium header goes through `chromeRow` and
+    its tests (`view_chrome_test.go`).
 
 ## Credentials
 
