@@ -17,12 +17,13 @@ import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { theme, settings } from "herdr";
 import {
   ZOOM, FOLDED_MARK, MAX_STEPS, zoomed, layout, visible, toShow, afterZoom, detail, focusRow,
-  headerCounts, stateLook, needsWord, nodeName, onTheme, isLight, minZoom, NEAR, stepTo,
+  headerCounts, stateLook, needsWord, nodeName, onTheme, isLight, minZoom, NEAR, stepTo, fitZoom,
 } from "./graph-layout.js";
 import {
   VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
 } from "./graph-views.js";
 import { button, pill, section, stepSections } from "./cards.js";
+import { along, layerCurve, lineCurve, chase, changedSteps, lineKey } from "./motion.js";
 
 const dimmed = (node) => node.state === "waiting" || node.state === "not_run";
 const titled = (node) => node.title && node.title !== nodeName(node)
@@ -32,6 +33,15 @@ const SIDE = 320;
 // whatever the size of the plan. Scrolling past half of that draws again.
 const FOLLOW_MS = 80;
 const LISTED = 40;
+// Edges lit at once: enough to read, few enough to redraw cheaply.
+const MAX_FLOWS = 12;
+const CHASE_MS = 160;
+const SPIN = ["◐", "◓", "◑", "◒"];
+// A `loop` redraws the window at about 30 frames a second, which a big drawing
+// cannot afford: past this many steps only the few-times-a-second glyphs move.
+const SMALL = 40;
+const STILL_LIVE = ["running"];
+const CALLING = ["review", "needs_review", "decide", "held", "over_cap", "failed"];
 const MAX_DOTS = 500;
 const MARK_FONT = "JetBrains Mono";
 const EDGE = {
@@ -59,7 +69,15 @@ export class PlanGraph extends View {
     this.selected = null;
     this.width = 0;
     this.height = 0;
-    this.zoom = 1;
+    // Null until zoomed by hand: the plan is then sized to the view.
+    this.zoom = null;
+    // What is entering: elements are first drawn where they start from, then
+    // moved, and the move is Herdr's to animate.
+    this.still = false;
+    this.gen = 0;
+    this.from = false;
+    this.flash = null;
+    this.flashes = 0;
     this.floor = ZOOM.min;
     this.scale = 1;
     this.want = null;
@@ -89,6 +107,8 @@ export class PlanGraph extends View {
     if (props?.view) this.mode = viewId(props.view);
     const had = this.timeline && this.laid?.list;
     this.timelineError = props?.timelineError ?? "";
+    this.still = props?.still ?? this.still;
+    const before = this.snapshot, known = this.timeline;
     const was = this.selected;
     const key = snapshot ? `${snapshot.graph?.id}@${snapshot.epoch}` : null;
     held.get(this).snapshot = snapshot;
@@ -113,6 +133,8 @@ export class PlanGraph extends View {
       }
     }
     this.build();
+    if (other) this.enter();
+    else this.note(before, snapshot, known, this.timeline);
     if (other) {
       this.want = null;
       this.jump = null;
@@ -121,6 +143,7 @@ export class PlanGraph extends View {
     }
     // A list view whose timeline has just arrived opens now.
     if (!had && this.laid?.list && !other) {
+      this.enter();
       this.opening = true;
       this.reveal();
     }
@@ -138,6 +161,41 @@ export class PlanGraph extends View {
     if (was !== this.selected) this.onSelect?.(this.selected);
   }
 
+  // Plays the drawing's arrival: on a new plan, view or folding.
+  enter() {
+    if (this.still) return;
+    this.gen++;
+    this.from = true;
+    this.flash = null;
+  }
+
+  // Marks the steps and history lines a fresh reading changed.
+  note(before, after, old, fresh) {
+    if (this.still || !before || !after) return;
+    if (before.nodes?.length !== after.nodes?.length) return this.enter();
+    const steps = new Set(changedSteps(before, after));
+    let lines = new Set();
+    if (this.laid?.list && this.mode === "activity" && old && fresh && old !== fresh) {
+      const was = new Set(layoutFor("activity", before, old, this.view(), 1).list.map(lineKey));
+      lines = new Set(this.laid.list.map(lineKey).filter((k) => !was.has(k)));
+    }
+    if (steps.size || lines.size) this.flash = { n: ++this.flashes, steps, lines, fading: false };
+  }
+
+  // The one-off timers that turn "starts from" into "moves to".
+  arm(cx) {
+    if (this.from && this.arming !== this.gen) {
+      this.arming = this.gen;
+      cx.timer.after(50, (cx) => { this.from = false; cx.notify(); });
+    }
+    const flash = this.flash;
+    if (flash && !flash.armed) {
+      flash.armed = true;
+      cx.timer.after(60, (cx) => { flash.fading = true; cx.notify(); });
+      cx.timer.after(1600, (cx) => { if (this.flash === flash) { this.flash = null; cx.notify(); } });
+    }
+  }
+
   // Lays the plan out. Done here, on a change, and not in render, which has less time.
   build() {
     const count = this.snapshot?.nodes?.length ?? 0;
@@ -146,10 +204,22 @@ export class PlanGraph extends View {
     const draws = this.snapshot && count <= MAX_STEPS;
     // The zoom asked for, unless this plan in this window cannot go that far out.
     this.floor = draws && this.mode === "layers" ? minZoom(this.snapshot, this.view()) : ZOOM.min;
-    this.scale = Math.max(this.zoom, this.floor);
+    const fitted = draws && this.zoom === null && this.width ? this.fit() : 1;
+    this.scale = Math.max(this.zoom ?? fitted, this.floor);
     held.get(this).laid = !draws ? null
       : this.mode === "layers" ? layout(this.snapshot, room, this.scale)
         : layoutFor(this.mode, this.snapshot, this.timeline, this.view(), this.scale);
+  }
+
+  // A short plan is drawn larger while nobody has zoomed. Branch is a list, so
+  // only its height counts, and it grows less.
+  fit() {
+    // Laid out once more to find out, so only where it could matter.
+    if (this.snapshot.nodes.length > SMALL) return 1;
+    if (this.mode === "layers") return fitZoom(this.snapshot, this.view());
+    if (this.mode !== "branch") return 1;
+    const rows = this.snapshot.nodes.length;
+    return Math.max(1, Math.min(1.3, Math.floor((this.view().h / (rows * 36 + 32)) * 20) / 20));
   }
 
   // Where to scroll to have a box in sight. Only Layers moves the picture about:
@@ -168,6 +238,7 @@ export class PlanGraph extends View {
     this.want = null;
     this.jump = null;
     this.build();
+    this.enter();
     this.opening = true;
     this.reveal();
     this.onView?.(id);
@@ -225,7 +296,8 @@ export class PlanGraph extends View {
   }
 
   setZoom(by, cx) {
-    const zoom = zoomed(this.scale, by);
+    // A plan fitted past full size is not shrunk by asking for more.
+    const zoom = by > 0 ? Math.max(this.scale, zoomed(this.scale, by)) : zoomed(this.scale, by);
     if (zoom === this.scale || zoom < this.floor || !this.laid || this.mode === "mycelium" || this.laid.list) return;
     const from = this.laid, at = this.jump ?? this.scroll.offset();
     this.zoom = zoom;
@@ -310,7 +382,8 @@ export class PlanGraph extends View {
     return true;
   }
 
-  render(_cx) {
+  render(cx) {
+    this.arm(cx);
     const t = theme();
     const root = v_flex().id("plan-graph").track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, cx)).size_full().bg(t.surface).text_color(t.foreground).text_size(12)
       .on_size_change((size, cx) => {
@@ -339,7 +412,9 @@ export class PlanGraph extends View {
     }
     const chosen = this.selected ? detail(this.snapshot, plan, this.selected) : null;
     const body = h_flex().flex_1().min_h(0).w_full().items_stretch()
-      .child(this.mode === "layers" ? this.canvas(plan, t, light) : this.other(plan, t, light));
+      .child(h_flex().id(`stage-${this.gen}`).flex_1().min_w(0).min_h(0).items_stretch()
+        .opacity(this.from ? 0 : 1).transition("opacity", { duration: 260, easing: "ease-out" })
+        .child(this.mode === "layers" ? this.canvas(plan, t, light) : this.other(plan, t, light)));
     return root
       .child(this.header(t, light))
       .child(chosen ? body.child(this.detailArea(chosen, t, light)) : body);
@@ -380,7 +455,7 @@ export class PlanGraph extends View {
         () => this.onDraw({ all: !this.folds.all }), this.folds.all));
     }
     const step = (id, label, by) => div().id(id).h(24).px(9).flex().items_center().rounded(6).border(1).border_color(t.border).cursor_pointer()
-      .text_color(zoomed(this.scale, by) === this.scale || zoomed(this.scale, by) < this.floor ? t.dim : t.foreground)
+      .text_color((by > 0 && this.scale >= ZOOM.max) || zoomed(this.scale, by) === this.scale || zoomed(this.scale, by) < this.floor ? t.dim : t.foreground)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.setZoom(by, cx)).child(label);
     if (this.mode === "layers" || this.mode === "branch") right.child(h_flex().gap(4).items_center()
       .child(step("zoom-out", "−", -ZOOM.step))
@@ -422,7 +497,7 @@ export class PlanGraph extends View {
     // Every layer is a child, empty or not, so reveal can count on their number.
     const rows = near.rows.map((row) =>
       div().relative().flex_shrink_0().w(plan.width).h(plan.size.rowH)
-        .children(row.map((box) => this.node(box, plan.size, t, light))));
+        .children(row.flatMap((box) => this.node(box, plan.size, t, light))));
     // The scroll area takes its size from the box around it, never its content.
     const area = v_flex().id("graph-scroll").size_full().relative().items_start()
       .overflow_scroll().track_scroll(this.scroll)
@@ -474,19 +549,63 @@ export class PlanGraph extends View {
       .absolute().top(0).left(0).w(plan.width).h(plan.height);
   }
 
+  // Light running along the edges into running steps.
+  flows(edges, plan, color) {
+    const layer = div().absolute().top(0).left(0).w(1).h(1);
+    if (this.still) return layer;
+    for (const { segs, curve } of edges.slice(0, MAX_FLOWS)) {
+      along(segs, curve).forEach(([x, y], i) => {
+        layer.child(div().absolute().left(x - 7).top(y - 7).w(14).h(14).flex().items_center().justify_center()
+          .font_family(MARK_FONT).text_size(9).text_color(color).frames(chase(i), CHASE_MS));
+      });
+    }
+    return layer;
+  }
+
+  // A soft patch of a step's colour behind it, breathing while it runs.
+  halo(id, state, x, y, w, h, color, round) {
+    const live = STILL_LIVE.includes(state);
+    if (!live && !CALLING.includes(state)) return [];
+    const glow = (spread, rest, low, high) => {
+      const el = div().id(`halo-${spread}-${id}`).absolute().left(x - spread).top(y - spread)
+        .w(w + 2 * spread).h(h + 2 * spread).rounded(round + spread).bg(color).opacity(rest);
+      if (live && this.breathes()) el.loop("opacity", { from: low, to: high, period: 1800 });
+      return el;
+    };
+    return [glow(9, 0.07, 0.02, 0.13), glow(4, 0.12, 0.05, 0.24)];
+  }
+
+  // A ring that fades from a step whose state has just changed.
+  changed(id, x, y, w, h, color, round) {
+    const flash = this.flash;
+    if (!flash?.steps.has(id)) return [];
+    return [div().id(`flash-${flash.n}-${id}`).absolute().left(x).top(y).w(w).h(h).rounded(round).border(2).border_color(color)
+      .opacity(flash.fading ? 0 : 1).transition("opacity", { duration: 1300, easing: "ease-out" })];
+  }
+
+  breathes() {
+    return !this.still && (this.snapshot?.nodes?.length ?? 0) <= SMALL;
+  }
+
+  // The mark of a running step turns.
+  spin(mark) {
+    if (!this.still) mark.frames(SPIN, 240);
+    return mark;
+  }
+
   mark(node, size, color) {
     const mark = div().font_family(MARK_FONT).text_size(size).text_color(color)
       .child(node.folded ? FOLDED_MARK : stateLook(node.state).mark);
-    if (node.state === "running") mark.id(`mark-${node.id}`).loop("opacity", { from: 0.35, to: 1, period: 1400 });
-    return mark;
+    return node.state === "running" && !node.folded ? this.spin(mark) : mark;
   }
 
   branch(content, plan, near, t, light) {
     const z = this.scale;
     for (let c = 0; c < LANE_COLORS.length; c++) {
       const list = near.lines.filter((l) => l.color === c);
-      if (list.length) content.child(this.stroke(plan, list, onTheme(LANE_COLORS[c], light), 1.5));
+      if (list.length) content.child(this.stroke(plan, list, onTheme(LANE_COLORS[c], light), 2));
     }
+    const running = near.lines.filter((l) => l.to && plan.at.get(l.to)?.node.state === "running");
     for (const box of near.rows) {
       const { node } = box;
       const look = stateLook(node.folded ? "done" : node.state);
@@ -498,16 +617,23 @@ export class PlanGraph extends View {
         .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
         .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`);
       if (selected) row.bg(t.selected);
-      row.child(h_flex().absolute().left(box.dot - 6 * z).top(0).h(box.h).items_center()
-        .child(this.mark(node, Math.max(9, 14 * z), color)));
+      const r = Math.round(9 * z), mid = box.h / 2;
+      const state = node.folded ? "done" : node.state;
+      row.children(this.halo(node.id, state, box.dot - r, mid - r, 2 * r, 2 * r, color, r))
+        .children(this.changed(node.id, 0, 1, plan.width, box.h - 2, color, 6))
+        .child(div().absolute().left(box.dot - r).top(mid - r).w(2 * r).h(2 * r).rounded(r).bg(t.surface)
+          .border(1).border_color(dimmed(node) ? t.border : color).flex().items_center().justify_center()
+          .child(this.mark(node, Math.max(8, 11 * z), color)));
       const words = h_flex().absolute().left(box.text).top(0).h(box.h).w(Math.max(1, plan.width - box.text - 10))
         .gap(8).items_center()
-        .child(div().min_w(0).truncate().text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)))
+        .child(div().min_w(0).truncate().font_semibold().text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)))
         .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(node.title && node.title !== nodeName(node) ? node.title : ""))
-        .child(div().flex_shrink_0().text_color(color).child(node.folded ? "done, folded" : look.label));
+        .child(div().flex_shrink_0().px(8).rounded(9).border(1).border_color(dimmed(node) ? t.border : color)
+          .text_size(Math.max(8, 10.5 * z)).text_color(color).child(node.folded ? "done, folded" : look.label));
       if (box.hidden) words.child(div().flex_shrink_0().text_color(t.dim).child(`+${box.hidden} not drawn`));
       content.child(row.child(words));
     }
+    content.child(this.flows(running.map((l) => ({ segs: l.segs, curve: lineCurve })), plan, onTheme(EDGE.feeding.color, light)));
   }
 
   // Past MAX_DOTS the steps are painted rather than built, one path a colour: the
@@ -519,6 +645,8 @@ export class PlanGraph extends View {
       const list = near.lines.filter((l) => l.kind === kind);
       if (list.length) content.child(this.stroke(plan, list, light ? look.light : look.color, look.width, look.dash));
     }
+    content.child(this.flows(near.lines.filter((l) => l.kind === "feeding").map((l) => ({ segs: l.segs, curve: lineCurve })),
+      plan, onTheme(EDGE.feeding.color, light)));
     const mine = near.lines.filter((l) => l.from === this.selected || l.to === this.selected);
     if (mine.length) content.child(this.stroke(plan, mine, t.accent, 2.5));
     let boxes = near.rows;
@@ -548,9 +676,17 @@ export class PlanGraph extends View {
         .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`)
         .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
         .child(ring);
+      const gx = Math.round(box.px - dot / 2), gy = box.y;
+      content.children(this.halo(node.id, node.folded ? "done" : node.state, gx, gy, dot, dot, color, dot / 2))
+        .children(this.changed(node.id, gx - 4, gy - 4, dot + 8, dot + 8, color, dot / 2 + 4));
       if (k >= LABELS_FROM) {
         step.child(div().max_w(box.w).truncate().text_size(Math.max(8, 11 * k))
           .text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)));
+      }
+      // Grown from the middle out, a layer at a time.
+      if (near.rows.length <= MAX_DOTS) {
+        step.id(`step-${node.id}`).opacity(this.from ? 0 : 1)
+          .transition("opacity", { duration: 320, delay: Math.min(900, box.row * 110), easing: "ease-out" });
       }
       content.child(step);
     }
@@ -580,6 +716,10 @@ export class PlanGraph extends View {
         .child(div().text_color(t.muted).child(l.label))));
     if (plan.gaps.length) legend.child(div().text_color(t.dim).child("| idle time folded"));
     content.child(legend);
+    for (let q = 0; q <= 4; q++) {
+      content.child(div().absolute().left(left + (bar * q) / 4).top(plan.size.pad).w(1)
+        .h(plan.height - plan.size.pad).bg(t.border).opacity(0.45));
+    }
     for (const gap of plan.gaps) {
       content.child(div().absolute().left(left + gap.x + gap.w / 2).top(plan.size.pad).w(1)
         .h(plan.height - plan.size.pad).bg(t.border));
@@ -588,32 +728,53 @@ export class PlanGraph extends View {
       const node = entry.target;
       const look = stateLook(entry.state);
       const row = this.line(entry, plan, `bar-${entry.id}`, t);
+      const h = plan.size.rowH;
+      if (entry.index % 2) row.child(div().absolute().left(4).top(1).w(plan.width - 8).h(h - 2).rounded(6).bg(t.raised).opacity(0.45));
+      if (node) row.children(this.changed(node.id, 4, 1, plan.width - 8, h - 2, onTheme(look.color, light), 6));
       row.child(h_flex().absolute().left(8).top(0).w(label - 8).h(plan.size.rowH).gap(6).items_center()
         .child(div().font_family(MARK_FONT).text_color(onTheme(look.color, light)).child(node?.folded ? FOLDED_MARK : look.mark))
         .child(div().min_w(0).truncate().text_color(entry.critical ? t.foreground : t.muted)
           .child(entry.critical ? `${entry.key} ★` : entry.key)));
-      for (const b of entry.bars) {
-        row.child(div().absolute().left(left + b.x).top(b.kind === "queued" ? 10 : 6)
-          .w(Math.max(2, Math.min(b.w, bar - b.x))).h(b.kind === "queued" ? 4 : 12).rounded(2)
-          .bg(onTheme(SEGMENT_LOOK[b.kind].color, light)));
-      }
-      row.child(div().absolute().left(left + bar + 8).top(4).text_color(t.dim).child(entry.time));
+      entry.bars.forEach((b, i) => {
+        const thick = b.kind === "queued" ? 6 : 16;
+        const wide = Math.max(4, Math.min(b.w, bar - b.x));
+        const el = div().id(`bar-${this.gen}-${entry.id}-${i}`).absolute().left(left + b.x).top((h - thick) / 2)
+          .w(this.from ? 0 : wide).h(thick).rounded(thick / 2).bg(onTheme(SEGMENT_LOOK[b.kind].color, light))
+          .transition("width", { duration: 520, delay: Math.min(420, entry.index * 30), easing: "ease-out" });
+        if (b.live && this.breathes() && !this.from) el.loop("opacity", { from: 0.55, to: 1, period: 1600 });
+        row.child(el);
+      });
+      row.child(h_flex().absolute().left(left + bar + 8).top(0).h(h).items_center().text_color(t.dim).child(entry.time));
       content.child(row);
     }
   }
 
   activity(content, plan, near, t, light) {
     if (!plan.list.length) content.child(div().absolute().left(12).top(10).text_color(t.muted).child("Nothing has run in this plan yet."));
+    // The thread the history hangs on.
+    if (plan.list.length > 1) {
+      content.child(div().absolute().left(157).top(plan.size.pad + plan.size.rowH / 2).w(2)
+        .h((plan.list.length - 1) * plan.size.rowH).bg(t.border));
+    }
     for (const entry of near.rows) {
-      const row = this.line(entry, plan, `log-${entry.index}`, t);
+      const key = lineKey(entry);
+      const row = this.line(entry, plan, `log-${key}`, t);
       const older = plan.older && entry.index === plan.list.length - 1;
-      row.child(h_flex().w_full().h_full().px(10).gap(10).items_center()
-        .child(div().flex_shrink_0().font_family(MARK_FONT).text_color(t.dim).child(clock(entry.when)))
-        .child(div().flex_shrink_0().w(8).h(8).rounded(4).bg(onTheme(SEGMENT_LOOK[entry.kind].color, light)))
-        .child(div().flex_shrink_0().w(180).truncate().child(entry.key))
+      const color = onTheme(SEGMENT_LOOK[entry.kind].color, light);
+      const fresh = this.flash?.lines.has(key);
+      // New lines, and the first screenful of a view just opened, slide in.
+      const coming = fresh ? !this.flash.fading : this.from && entry.index < 30;
+      const wait = fresh ? 0 : Math.min(360, entry.index * 24);
+      const body = h_flex().id(`line-${this.gen}-${key}`).absolute().top(0).left(coming ? -18 : 0).w(plan.width).h(plan.size.rowH)
+        .px(12).gap(12).items_center().opacity(coming ? 0 : 1)
+        .transition("left", { duration: 280, delay: wait, easing: "ease-out" })
+        .transition("opacity", { duration: 280, delay: wait })
+        .child(div().flex_shrink_0().w(128).font_family(MARK_FONT).text_color(t.dim).child(clock(entry.when)))
+        .child(div().flex_shrink_0().w(12).h(12).rounded(6).bg(color).border(2).border_color(t.surface))
+        .child(div().flex_shrink_0().w(180).truncate().font_semibold().child(entry.key))
         .child(div().min_w(0).truncate().text_color(t.muted)
-          .child(older ? `${entry.what} (${plan.older} older lines not shown)` : entry.what)));
-      content.child(row);
+          .child(older ? `${entry.what} (${plan.older} older lines not shown)` : entry.what));
+      content.child(row.child(body));
     }
   }
 
@@ -648,35 +809,47 @@ export class PlanGraph extends View {
     }
     const mine = near.filter((e) => e.from === this.selected || e.to === this.selected);
     if (mine.length) layer.child(paint(mine, t.accent, 2.5));
+    layer.child(this.flows(near.filter((e) => e.kind === "feeding").map((e) => ({ segs: e.segs, curve: layerCurve })),
+      plan, onTheme(EDGE.feeding.color, light)));
     return layer;
   }
 
+  // A step's card, after whatever glows behind it: its key and state over its title.
   node(box, size, t, light) {
     const z = this.scale;
     const { node } = box;
-    const look = stateLook(node.folded ? "done" : node.state);
+    const state = node.folded ? "done" : node.state;
+    const look = stateLook(state);
     const color = onTheme(look.color, light);
     const selected = node.id === this.selected;
-    const quiet = dimmed(node) || node.state === "done";
-    const mark = div().font_family(MARK_FONT).text_size(Math.max(9, 14 * z)).text_color(color)
-      .child(node.folded ? FOLDED_MARK : look.mark);
-    if (node.state === "running") mark.id(`mark-${node.id}`).loop("opacity", { from: 0.35, to: 1, period: 1400 });
-    const el = h_flex().id(`step-${node.id}`)
-      .absolute().left(box.x).top(size.pad).w(box.w).h(box.h).text_size(Math.max(8, 12 * z))
-      .px(8 * z).gap(6 * z).items_center().justify_center()
-      .rounded(8).border(selected ? 2 : 1)
+    const quiet = dimmed(node) || state === "done" || state === "cancelled";
+    const round = Math.round(12 * z);
+    const titleText = node.title && node.title !== nodeName(node) ? node.title : "";
+    const el = v_flex().id(`step-${node.id}`)
+      .absolute().left(box.x).top(size.pad).w(box.w).h(box.h).justify_center().gap(3 * z)
+      .pl(14 * z).pr(10 * z).rounded(round).border(selected ? 2 : 1).overflow_hidden()
       .border_color(selected ? t.accent : quiet ? t.border : color)
       .bg(selected ? t.selected : t.raised).cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`)
       // A folded group opens on a click; its details are one arrow key away.
       .on_click((_e, cx) => (node.folded && this.unfold(node) ? cx.notify() : this.select(selected ? null : node.id, cx)))
-      .child(mark)
-      .child(div().min_w(0).truncate().text_color(dimmed(node) ? t.muted : t.foreground)
+      // The state's colour down the side, so a plan reads at a glance.
+      .child(div().absolute().left(0).top(0).w(Math.max(3, Math.round(4 * z))).h(box.h).bg(color)
+        .opacity(dimmed(node) ? 0.35 : 1));
+    const top = h_flex().w_full().gap(6 * z).items_center().text_size(Math.max(8, 12.5 * z))
+      .child(this.mark(node, Math.max(9, 13 * z), color))
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(dimmed(node) ? t.muted : t.foreground)
         .child(nodeName(node)));
-    if (needsWord(node.state)) el.child(div().flex_shrink_0().font_semibold().text_color(color).child(look.label));
+    if (!quiet || needsWord(node.state)) top.child(div().flex_shrink_0().text_size(Math.max(8, 10.5 * z)).text_color(color).child(look.label));
+    el.child(top);
+    if (titleText) el.child(div().w_full().truncate().text_size(Math.max(8, 11 * z)).text_color(dimmed(node) ? t.dim : t.muted).child(titleText));
     if (node.kind === "gate") el.border_dashed();
-    return el;
+    return [
+      ...this.halo(node.id, state, box.x, size.pad, box.w, box.h, color, round),
+      el,
+      ...this.changed(node.id, box.x - 3, size.pad - 3, box.w + 6, box.h + 6, color, round + 3),
+    ];
   }
 
   detailArea(d, t, light) {

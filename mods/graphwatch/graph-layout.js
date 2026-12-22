@@ -48,10 +48,12 @@ export function isLight(color) {
   return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 140;
 }
 
-export const SIZE = { minW: 132, maxW: 176, h: 40, gapX: 20, rowH: 92, pad: 16 };
+export const SIZE = { minW: 132, maxW: 224, h: 52, gapX: 20, rowH: 102, pad: 16 };
 export const ZOOM = { min: 0.5, max: 1, step: 0.1 };
 export const sized = (zoom = 1) =>
   Object.fromEntries(Object.entries(SIZE).map(([k, v]) => [k, Math.round(v * zoom)]));
+// How far a small plan is enlarged on its own to use a wide pane.
+export const FIT_MAX = 1.4;
 export const zoomed = (zoom, by) => Math.round(Math.min(ZOOM.max, Math.max(ZOOM.min, zoom + by)) * 10) / 10;
 
 // Past this many steps the plan is not laid out at all; the view points at the
@@ -78,6 +80,14 @@ export function minZoom(snapshot, view, margin = NEAR) {
     if (across * down <= MAX_DRAWN) return zoom;
   }
   return ZOOM.max;
+}
+
+// The size a plan opens at when nobody has zoomed: enlarged while all of it
+// still fits the view, else full size.
+export function fitZoom(snapshot, view) {
+  const natural = layout(snapshot, 0, 1);
+  const fit = Math.min(view.w / natural.width, view.h / natural.height);
+  return Math.max(1, Math.min(FIT_MAX, Math.floor(fit * 20) / 20));
 }
 
 // Places each node at the layer and order the snapshot gives it. An edge runs
@@ -116,6 +126,7 @@ export function layout(snapshot, width = 0, zoom = 1) {
   const edges = [], needs = new Map(), unblocks = new Map();
   const add = (map, id, node) => (map.get(id) ?? map.set(id, []).get(id)).push(node);
   const seen = new Set();
+  const drawn = [];
   for (const e of snapshot?.edges ?? []) {
     const from = at.get(e.from), to = at.get(e.to);
     if (!from || !to || from === to) continue;
@@ -127,7 +138,15 @@ export function layout(snapshot, width = 0, zoom = 1) {
     const [above, below] = from.row <= to.row ? [from, to] : [to, from];
     // The second edge of a two-step cycle runs beside the first, not over it.
     const beside = seen.has(e.to + "\u0000" + e.from) ? Math.round(12 * zoom) : 0;
-    const segs = route(above, below, placed, size, beside, edges.length);
+    drawn.push({ e, from, to, above, below, beside });
+  }
+  // Each edge leaves and arrives at its own place along a card, ordered by where
+  // the other end is, so the lines do not knot at one point.
+  const out = ports(drawn, "above", "below", size), into = ports(drawn, "below", "above", size);
+  const lanes = new Map();
+  for (const item of drawn) {
+    const { e, from, to, above, below, beside } = item;
+    const segs = route(above, below, placed, size, out.get(item) + beside, into.get(item) + beside, lanes);
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     for (const [ax, ay, bx, by, cy = by] of segs) {
       x1 = Math.min(x1, ax, bx); x2 = Math.max(x2, ax, bx);
@@ -143,11 +162,24 @@ export function layout(snapshot, width = 0, zoom = 1) {
   return { rows: placed, at, edges, needs, unblocks, size, width: canvas, height: rows.length * size.rowH };
 }
 
+// How far from the middle of card `near` each edge meets it.
+function ports(drawn, near, far, size) {
+  const groups = new Map();
+  for (const item of drawn) (groups.get(item[near]) ?? groups.set(item[near], []).get(item[near])).push(item);
+  const out = new Map();
+  for (const [box, list] of groups) {
+    list.sort((a, b) => a[far].x - b[far].x);
+    const apart = Math.min(Math.round(size.gapX * 0.6), Math.floor((box.w * 0.6) / list.length));
+    list.forEach((item, i) => out.set(item, Math.round((i - (list.length - 1) / 2) * apart)));
+  }
+  return out;
+}
+
 // An edge as pieces [x0, y0, x1, y1, bend?], each a curve between two heights
 // or a straight drop. Curves stay in the space between layers; a layer the edge
 // skips is crossed straight down, in the gap between two of its boxes.
-function route(above, below, rows, size, beside, index) {
-  const x1 = above.x + above.w / 2 + beside, x2 = below.x + below.w / 2 + beside;
+function route(above, below, rows, size, leave, arrive, lanes) {
+  const x1 = above.x + above.w / 2 + leave, x2 = below.x + below.w / 2 + arrive;
   const y1 = above.y + above.h;
   if (above.row === below.row) {
     // Two steps of one layer (only in a cycle): an arc under them.
@@ -161,7 +193,9 @@ function route(above, below, rows, size, beside, index) {
     const ideal = x1 + (x2 - x1) * ((r - above.row) / (below.row - above.row));
     const gap = Math.max(0, Math.min(rows[r].length, Math.round((ideal - start) / step)));
     // Edges sharing a gap are spread a little so they stay apart.
-    const lane = start + gap * step + ((index % 5) - 2) * size.gapX * 0.15;
+    const at = `${r}:${gap}`, taken = lanes.get(at) ?? 0;
+    lanes.set(at, taken + 1);
+    const lane = start + gap * step + [0, 1, -1, 2, -2][taken % 5] * size.gapX * 0.16;
     segs.push([x, y, lane, first.y], [lane, first.y, lane, first.y + first.h]);
     x = lane;
     y = first.y + first.h;

@@ -50,7 +50,7 @@ export function branchLayout(snapshot, width = 0, zoom = 1) {
   const { needs, unblocks } = links(snapshot);
   const lines = inOrder(snapshot?.nodes ?? []);
   const rowOf = new Map(lines.map((n, i) => [n.id, i]));
-  const rowH = Math.round(30 * zoom), lane = Math.round(18 * zoom), pad = 14;
+  const rowH = Math.round(36 * zoom), lane = Math.round(20 * zoom), pad = 16;
   // A rail for each distinct set of dependents, so a fan-in reads as one branch.
   const bySig = new Map(), rails = [], railOf = new Map();
   lines.forEach((node, row) => {
@@ -93,7 +93,7 @@ export function branchLayout(snapshot, width = 0, zoom = 1) {
   });
   const text = pad + used * lane + 10;
   // No wider than a line reads well: the state word stays near its step.
-  const canvas = Math.min(Math.max(width, text + 160), text + 760);
+  const canvas = Math.min(Math.max(width, text + 160), text + 900);
   const rows = [], at = new Map();
   lines.forEach((node, row) => {
     const hidden = (waitsOn.get(node.id) ?? []).filter((r) => r.lane < 0).length;
@@ -128,8 +128,8 @@ export function seed(id) {
 
 const TWO_PI = 2 * Math.PI;
 const turn = (a) => a - TWO_PI * Math.floor(a / TWO_PI);
-const RING = 96, ROOM = 84, MAX_GROWN = 1.8;
-const BOX = { w: 92, h: 46, dot: 22 };
+const RING = 96, ROOM = 84, MAX_GROWN = 2.4, MAX_STRETCH = 1.8;
+const BOX = { w: 92, h: 46, dot: 26 };
 // Below this scale there is no room for words.
 export const LABELS_FROM = 0.55;
 
@@ -180,7 +180,9 @@ export function myceliumLayout(snapshot, width = 800, height = 600) {
   const w = Math.max(8, Math.round(BOX.w * scale)), h = Math.max(8, Math.round(BOX.h * scale));
   const dot = Math.max(5, Math.round(BOX.dot * scale));
   const cx = width / 2, cy = height / 2;
-  const point = (a, r) => [cx + r * scale * Math.cos(a), cy + r * scale * Math.sin(a)];
+  // A wide view draws the circle as an oval, so the sides are not left empty.
+  const stretch = Math.max(1, Math.min(MAX_STRETCH, (width - BOX.w * scale - 16) / Math.max(1, 2 * radius * scale)));
+  const point = (a, r) => [cx + r * scale * stretch * Math.cos(a), cy + r * scale * Math.sin(a)];
   const at = new Map();
   const rows = rings.map((list, row) => list
     .map((s) => {
@@ -200,13 +202,13 @@ export function myceliumLayout(snapshot, width = 800, height = 600) {
   // A faint circle for each ring, so the whole of it reads as one, however the
   // steps fall on it. Four curves make a circle.
   const round = [...new Set(rings.map((list) => list[0].r).filter((r) => r > 0))].map((r) => {
-    const R = r * scale, k = R * 0.5523;
+    const R = r * scale, k = R * 0.5523, W = R * stretch, K = k * stretch;
     return { segs: [
-      [cx + R, cy, cx, cy + R, cx + R, cy + k, cx + k, cy + R],
-      [cx, cy + R, cx - R, cy, cx - k, cy + R, cx - R, cy + k],
-      [cx - R, cy, cx, cy - R, cx - R, cy - k, cx - k, cy - R],
-      [cx, cy - R, cx + R, cy, cx + k, cy - R, cx + R, cy - k],
-    ], r: R };
+      [cx + W, cy, cx, cy + R, cx + W, cy + k, cx + K, cy + R],
+      [cx, cy + R, cx - W, cy, cx - K, cy + R, cx - W, cy + k],
+      [cx - W, cy, cx, cy - R, cx - W, cy - k, cx - K, cy - R],
+      [cx, cy - R, cx + W, cy, cx + K, cy - R, cx + W, cy - k],
+    ], r: R, rx: W };
   });
   return { kind: "mycelium", rows, at, needs, unblocks, lines: paths, rings: round, scale, size: { rowH: RING, pad: 0, dot }, width, height };
 }
@@ -336,7 +338,7 @@ export function waterfallLayout(snapshot, timeline, width = 900) {
       critical: !!n.critical, bars, time: segs.length ? duration((end - Date.parse(segs[0].from)) / 1000) : "",
     };
   });
-  return { ...listPlan("waterfall", snapshot, entries, width, 24, 30), cols: { label, bar, figure }, gaps: axis.gaps };
+  return { ...listPlan("waterfall", snapshot, entries, width, 30, 32), cols: { label, bar, figure }, gaps: axis.gaps };
 }
 
 const RUN_WORD = { succeeded: "run succeeded", failed: "run failed", cancelled: "run cancelled" };
@@ -360,7 +362,7 @@ export function activityLayout(snapshot, timeline, width = 900) {
   }
   all.sort((a, b) => b.when - a.when || String(a.key).localeCompare(String(b.key)));
   const entries = all.slice(0, MAX_LOG);
-  return { ...listPlan("activity", snapshot, entries, width, 22, 10), older: all.length - entries.length };
+  return { ...listPlan("activity", snapshot, entries, width, 30, 12), older: all.length - entries.length };
 }
 
 export function clock(ms) {
