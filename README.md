@@ -76,6 +76,11 @@ gh attestation verify graphwatch-darwin-arm64 --repo instruxi-io/graphwatch
   checked by `govulncheck` in CI and before every release.
 - **Vulnerabilities.** See [SECURITY.md](./SECURITY.md).
 
+## Herdr desktop app
+
+[`mods/graphwatch`](mods/graphwatch/README.md) is a panel for the Herdr desktop
+app: your plans, what needs you, and the answers, through this command.
+
 ## Demos
 
 | demo | what it is | needs an account? |

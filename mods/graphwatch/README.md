@@ -1,0 +1,118 @@
+# Graph Watch, a mod for the Herdr desktop app
+
+A panel that shows what each plan in graphwatch is doing and what waits on you,
+and answers it. It reads and writes only through the `graphwatch` command.
+
+![The panel](../pictures/panel.png)
+
+## Install
+
+You need the Herdr app and `graphwatch` (see the [top README](../../README.md#install)).
+Copy this folder to the app's mods folder. Do not copy over a folder that is
+already there.
+
+```bash
+mkdir -p ~/.config/herdr-app/mods
+test -e ~/.config/herdr-app/mods/graphwatch && echo 'already installed' ||
+  cp -R mods/graphwatch ~/.config/herdr-app/mods/graphwatch
+herdr-app check ~/.config/herdr-app/mods/graphwatch
+```
+
+Then open the command palette and pick **Graph Watch** (a dialog) or
+**Graph Watch: open beside** (a pane).
+
+## What it does
+
+- Shows an endpoint's graphs in their folders, as the Graph Watch Lite app's
+  explorer does: a graph's folder is its `data.folder`. Folders open and close
+  (closed ones are remembered), carry the needs-you total of what is under them
+  (`…` while some of it is not read yet) and their number of graphs. **Filter
+  graphs** matches names. Read only; a folder with no graph in it is not shown.
+- For the chosen graph its step counts and its needs-you list. The count is the length of
+  `graphwatch inbox`, and a step is classed as graphwatch's own views class it,
+  except that a step over its cap is counted by its status, not as over cap.
+- Answers an item with the words that item offers. Every answer asks you to
+  confirm that names the plan and endpoint, and nothing is sent if Lite or the
+  endpoint changed since you were asked. A refusal is shown in the server's own words. A gate that lists
+  no options takes a typed decision; unless the gate names which answers
+  proceed, any answer lets the work go on.
+- **Open** draws the plan natively in a tab of its own (below). **Terminal
+  view** starts `graphwatch --graph <id>` in a terminal on this computer.
+- It reads only while it can be seen, and only some needs-you lists per pass:
+  12 at a time until all have been read once (about half a minute for 100
+  graphs), then 4, so with many graphs a count can be over a minute old.
+
+![Confirming an answer](../pictures/confirm.png)
+
+## The graph tab
+
+**Open** shows the chosen plan drawn natively in a tab of its own: top to
+bottom, prerequisites above, with `graphwatch`'s marks and colours. It needs a
+`graphwatch` with the `snapshot` command; v0.13.2 and older have none. There
+**Open** says so and opens nothing, and **Terminal view** and the rest of the
+panel work as before.
+
+![The graph tab](../pictures/graph.png)
+
+Click a step for its details at the side. What it needs from you appears under
+the drawing as the same card the panel shows, with the same confirm and the same
+checks on the endpoint. Items that belong to no drawn step are listed there all
+the time. The tab reads again every few seconds while it is on screen. If Lite
+stops, the last drawing stays, marked as such, with nothing to answer.
+
+**Open** goes back to a graph's tab if one is open. A read that takes long is
+given as long again (at most 30 seconds) before the next. After a failed read
+nothing can be answered until one succeeds.
+
+A tab stays with the endpoint it was opened for: if that endpoint is removed,
+the tab says so and reads nothing.
+
+## Endpoints
+
+| Endpoint | What graphwatch is run with |
+| --- | --- |
+| Lite (this computer) | `--base` with the port in Lite's `run.json`, and Lite's key file |
+| Hosted | nothing: graphwatch's own default server and sign-in |
+| One you add | your base URL, and your key file if you name one |
+
+The mod never reads a key. It hands graphwatch the file's path, and Lite's key
+file only goes to `127.0.0.1` on the port Lite is running on. A key file is not
+accepted for an `http://` server on another machine.
+
+graphwatch's own environment variables still apply to what the mod runs, if the
+app was started with them. With no key file, `ENFORCER_API_KEY`,
+`GRAPH_AUTH_HELPER`, `GRAPH_API_KEY` or a saved sign-in is used under
+[graphwatch's rules](../../README.md#auth), which can send that credential to a
+server you added. **Hosted** follows `GRAPH_BASE_URL` and `ENFORCER_BASE_URL`,
+so check them if it shows something you did not expect.
+
+## Start Lite
+
+When Lite is installed and not running, **Start Lite** runs `gwlite serve` in a
+herdr-core terminal, so it keeps running when the window closes. A Lite that is
+already running, the desktop app's included, is used as it is.
+
+## Where programs are looked for
+
+A desktop launcher often gives an app a short `PATH`, so after `PATH` the mod
+looks in `~/.local/bin`, `~/go/bin`, `/usr/local/bin` and `/opt/homebrew/bin`
+(and for `gwlite`, in the Graph Watch Lite app). Put the program in one of those
+if the panel says it cannot find it.
+
+![Nothing installed](../pictures/missing.png)
+
+## Limits
+
+Linux and macOS; Windows is not supported. Tested with Herdr app 0.1.21 on
+Linux, against Graph Watch Lite. The hosted service, macOS and a desktop
+launcher start have not been tried.
+
+## Develop
+
+```bash
+node --test "mods/**/*.test.js" "mods/**/*.test.mjs"
+herdr-app check mods/graphwatch   # draws sample data, runs nothing
+```
+
+`model.js`, `lite.js` and `panel.js` hold what can be tested without the app;
+`main.js` is the view.

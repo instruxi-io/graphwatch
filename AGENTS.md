@@ -15,6 +15,9 @@ service, plus its demos:
 - `demos/graph-live/`: a browser viewer in React. Watch mode reads and listens and
   never writes. Demo mode creates a `demo-<scenario>-<time>` graph and drives
   it through the API as a set of harnesses would.
+- `mods/graphwatch/`: a panel for the Herdr desktop app. It reads and answers
+  through the `graphwatch` command, never the API, and never reads a key; its
+  `README.md` says how to check it.
 
 Both draw the same thing: nodes as dots coloured by the server's `work_state`,
 edges flipped so work flows down and out, heat for activity.
@@ -23,6 +26,7 @@ edges flipped so work flows down and out, heat for activity.
 
 ```bash
 go build ./... && go vet ./... && go test ./...
+node --test "mods/**/*.test.js" "mods/**/*.test.mjs"
 cd demos/graph-live && GITHUB_TOKEN=$(gh auth token) npm ci && npm run typecheck && npm run build
 ```
 

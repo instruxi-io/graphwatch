@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Graph Watch",
+  "overlay": { "kind": "dialog", "width": 720, "height": 640 },
+  "palette": [
+    { "title": "Graph Watch", "command": "mod.open", "args": { "name": "graphwatch" }, "words": "graph plan needs you lite" },
+    { "title": "Graph Watch: open beside", "command": "pane.split", "args": { "direction": "right", "mod": "graphwatch" }, "words": "graph plan panel split" }
+  ]
+}

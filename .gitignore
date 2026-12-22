@@ -5,3 +5,6 @@ dist/
 *.log
 .env
 .env.*
+# Herdr app mods: the app writes these into an installed mod folder
+mods/*/jsconfig.json
+mods/*/*.d.ts
