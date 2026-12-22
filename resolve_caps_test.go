@@ -47,7 +47,8 @@ func TestResolveContinueSendsTheRaisedCap(t *testing.T) {
 				want map[string]any
 			}{
 				{"turns", []string{"--max-turns", "5"}, map[string]any{"action": "continue", "max_turns": 5.0}},
-				{"dollars", []string{"--max-usd", "2.5"}, map[string]any{"action": "continue", "max_usd": 2.5}},
+				// The row is over on turns: dollars alone would leave it over.
+				{"turns and dollars", []string{"--max-turns", "3", "--max-usd", "2.5"}, map[string]any{"action": "continue", "max_turns": 3.0, "max_usd": 2.5}},
 				{"both and a note", []string{"--max-turns", "9", "--max-usd", "10", "--note", "worth it"},
 					map[string]any{"action": "continue", "max_turns": 9.0, "max_usd": 10.0, "note": "worth it"}},
 				{"=value form", []string{"--max-turns=7"}, map[string]any{"action": "continue", "max_turns": 7.0}},

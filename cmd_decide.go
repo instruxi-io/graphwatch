@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -86,6 +87,13 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 			return exitUsage
 		}
 	}
+	// What could be claimed before the decision, to tell what the decision
+	// released from what was ready already: the steps the nodes just read draw
+	// as ready (work_state looking_for_work), person steps and an over-budget
+	// graph included, because the server's answer lists those too (GET
+	// /frontier leaves both out, so it is not the same set to subtract). A step
+	// that became claimable between that read and the decision is listed too.
+	before, beforeKnown := claimableNow(nodes)
 	resp, err := env.client.decideGate(ctx, graphID, node.ID, decideRequest{Decision: decision, Note: *note, FollowUps: follow})
 	if err != nil {
 		var ae *apiError
@@ -114,11 +122,76 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 		return exitOK
 	}
 	fmt.Fprintf(env.out, "%s decided %q: status %s\n", clean(node.Key), decision, clean(status))
-	fmt.Fprintf(env.out, "released %d:\n", len(resp.Frontier))
-	for _, f := range resp.Frontier {
-		fmt.Fprintf(env.out, "  %s  %s\n", clean(f.Key), clean(f.Title))
-	}
+	printReleased(env.out, resp.Frontier, before, beforeKnown)
 	return exitOK
+}
+
+// workLookingForWork is the server's work_state of a step on the frontier:
+// claimable now with every prerequisite met.
+const workLookingForWork = "looking_for_work"
+
+// claimableNow is the nodes the server says are claimable now, from the nodes
+// as read. known is false when it says nothing of the kind (no node carries a
+// work_state, as on an older server), so nothing can be subtracted.
+func claimableNow(nodes []apiNodeFull) (ready []apiNodeFull, known bool) {
+	for _, n := range nodes {
+		if n.WorkState != "" {
+			known = true
+		}
+		if n.WorkState == workLookingForWork {
+			ready = append(ready, n)
+		}
+	}
+	return ready, known
+}
+
+// printReleased says what a decision made claimable. The server's answer is
+// the frontier after it: every step that can be claimed now, including those
+// that were ready before and have nothing to do with the decision. With the
+// steps claimable as they were before, the difference is what the decision
+// released; without them (the nodes carry no work_state) the whole list is
+// printed under a label that claims no more than it knows.
+func printReleased(w io.Writer, after []apiFrontierNode, before []apiNodeFull, beforeKnown bool) {
+	if !beforeKnown {
+		if len(after) == 0 {
+			fmt.Fprintln(w, "nothing is ready to claim now")
+			return
+		}
+		fmt.Fprintf(w, "ready to claim now (%d):\n", len(after))
+		printFrontierNodes(w, after)
+		return
+	}
+	released := releasedBy(before, after)
+	if len(released) == 0 {
+		fmt.Fprintln(w, "nothing new is ready to claim")
+		return
+	}
+	fmt.Fprintf(w, "released %d:\n", len(released))
+	printFrontierNodes(w, released)
+}
+
+func printFrontierNodes(w io.Writer, nodes []apiFrontierNode) {
+	for _, f := range nodes {
+		fmt.Fprintf(w, "  %s  %s\n", clean(f.Key), clean(f.Title))
+	}
+}
+
+// releasedBy is the nodes of after that were not claimable before,
+// matched by node id (by key when the answer carries no id).
+func releasedBy(before []apiNodeFull, after []apiFrontierNode) []apiFrontierNode {
+	ids, keys := map[string]bool{}, map[string]bool{}
+	for _, n := range before {
+		ids[n.ID] = true
+		keys[n.Key] = true
+	}
+	var out []apiFrontierNode
+	for _, f := range after {
+		if (f.NodeID != "" && ids[f.NodeID]) || (f.NodeID == "" && f.Key != "" && keys[f.Key]) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // gatesByPrefix are the gates whose id starts with ref (at least minMatchLen

@@ -86,7 +86,21 @@ and say so in the commit.
    without, in the server's own sentence (copied from a running Lite core and
    from the hosted source, never reworded, and never written without the figure
    it carries), and `attend` and the watch view ask for it after showing the
-   row's current cap and usage. `approve` on `route_undecided` (hosted only)
+   row's current cap and usage. A figure on a `node_over_cap` item must also
+   take the step out of being over its cap (`notRaisedSentence`, from the row's
+   `over_cap`, read tolerantly): both servers take any positive cap, and one
+   that does not is cleared only for the next heartbeat to mark the step over
+   again. Three refusals, each naming what to go above: a figure not above the
+   cap in force (the row's `caps` are the graph's `node_caps`, not the cap in
+   force after a person has raised it; the cap in force is the one the row's
+   `reason` names, `max_turns 3 exceeded: 5 turns`, so the larger of the two is
+   held against); a figure below what the run used (the servers mark a step over
+   when usage is above the cap, so a figure equal to usage is let through); and
+   the figure the `reason` names left out, since a raise applies figure by
+   figure. A figure the row gives nothing to hold it against, or a shape not
+   understood, is sent and the server answers. The watch view refuses at the
+   text step and again at `y` (through `resolve`, from a fresh read).
+   `approve` on `route_undecided` (hosted only)
    asks for the profile. A flag that does not belong to the action is a usage
    error.
    **Ids in tables are usable ids** (`ids.go`): the shortest prefix that is
@@ -98,6 +112,17 @@ and say so in the commit.
    an ambiguous prefix lists the candidates whole and sends nothing). Any new
    table that prints an id the person is meant to paste goes through
    `tableIDs`.
+   **A decision says what it released, not what is ready** (`runDecide`): the
+   server's answer is the frontier after it, every step that can be claimed now
+   (Lite's lists person steps and ignores the token budget). `decide` takes what
+   was claimable before from the nodes it read to find the gate: the steps the
+   server draws as `looking_for_work`. It does not read `GET /frontier` for
+   that, which leaves person steps out and is empty over budget, so it is not
+   the set to subtract. It prints the difference as `released N:`, `nothing new
+   is ready to claim` when there is none, or, when the nodes carry no
+   `work_state`, the whole list as `ready to claim now (N):`. `--json` prints the
+   server's answer as it came. A step that became claimable between the read and
+   the decision is listed too.
 4. **Watch mode writes only when a person answers: an explicit keystroke and a
    y/N confirm, through the same calls as attend. `--read-only` makes it write
    nothing.** (graphwatch's watch view: `a`, then `y`, through `sendAnswer`.)
