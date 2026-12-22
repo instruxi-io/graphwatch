@@ -214,13 +214,7 @@ func watchNeedsRead(v *view, ov *overlays) func(inboxRead) {
 func watchLoop(ctx context.Context, cancel context.CancelFunc, c *client, g apiGraph, v *view, d *demo, fps int, stay bool, keys <-chan string, picker bool) (back bool) {
 	graphID := &g.ID
 	stayP, fpsP := &stay, &fps
-	v.title = g.Slug
-	if g.DependencyEdgeType != "" {
-		v.edgeT = g.DependencyEdgeType
-	}
-	v.mu.Lock()
-	v.condenseAt = watchCondense
-	v.mu.Unlock()
+	v.use(g, watchCondense)
 
 	// Refetch on every event, coalesced: a burst of events is one read.
 	refresh := make(chan struct{}, 1)
