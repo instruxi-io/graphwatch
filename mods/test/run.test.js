@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Panel, RUN_ONLY_LITE } from "../graphwatch/panel.js";
+import { LOCATE, parseLocate } from "../graphwatch/lite.js";
+import { DISPATCH, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId } from "../graphwatch/run.js";
+
+const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+const ID = "01a29de5-50d5-7000-8c36-7d05dd40b762";
+
+/** Lite on 7717 with one plan, and a dispatcher that only records what it is asked. */
+function machine(over = {}) {
+  const world = { enforcer: "1.15.6 /e/enforcer", running: "", start: ok("ok  a: fine\ndispatching g1: pid 5\n"), dispatched: [], imports: [], clock: 0, port: 7717, ...over };
+  const host = {
+    exec: async (cmd, args) => {
+      if (cmd === "sh" && args[1] === LOCATE) return ok(`userHome=/h\nliteHome=/h/lite\ngraphwatch=/b/graphwatch\ngwlite=/b/gwlite\nenforcer=${world.enforcer}\n`);
+      if (cmd === "sh" && args[2] === "sh" && args[3] === "/e/enforcer") {
+        const words = args.slice(7);
+        world.dispatched.push({ base: args[4], keyFile: args[5], dir: args[6], words });
+        if (words[0] === "status") return ok(words[1] ? "dispatcher: running (pid 5)\nworkers (1):\n  a  0 min  sonnet\nneeds you: 0\n" : world.running);
+        if (words[0] === "stop") return ok();
+        return world.start;
+      }
+      if (cmd === "sh") return ok("holds\n");
+      if (cmd === "/b/gwlite") {
+        world.imports.push(args);
+        return world.imported ?? ok(`imported p (${ID}) hash abc\n`);
+      }
+      if (args[0] === "graphs") return ok('[{"id":"g1","name":"A"}]');
+      return ok("[]");
+    },
+    hc: async () => ok(),
+    readTextFile: async () => JSON.stringify({ pid: 1, port: world.port }),
+    health: async () => ({ status: "ok" }),
+    sleep: () => new Promise((done) => setImmediate(done)),
+    now: () => world.clock,
+    saved: () => [],
+    save: () => {},
+    closed: () => ({}),
+    saveClosed: () => {},
+  };
+  const panel = new Panel(host);
+  const starts = () => world.dispatched.filter((d) => !["status", "stop"].includes(d.words[0]));
+  return { world, panel, starts };
+}
+
+test("run starts nothing until confirmed, and a second click does not confirm", async () => {
+  const { world, panel, starts } = machine();
+  await panel.tick();
+  panel.askRun(2, "~/code");
+  assert.match(panel.runAsk.sentence, /costs real money/);
+  assert.match(panel.runAsk.sentence, /\/h\/code/);
+  await panel.startRun();
+  assert.equal(starts().length, 0);
+  world.clock += 1000;
+  await panel.startRun();
+  assert.deepEqual(starts(), [{ base: "http://127.0.0.1:7717", keyFile: "/h/lite/token", dir: "/h/code", words: ["g1", "--workers", "2", "--attend", "--repo-root", "/h/code"] }]);
+});
+
+test("a cancelled, moved or refused run", async () => {
+  const { world, panel, starts } = machine({ start: { code: 2, stdout: "ok  a: fine\nfail  repo: no such repo\n", stderr: "enforcer dispatch: preflight failed, nothing started\n" } });
+  await panel.tick();
+  panel.askRun(1, "");
+  panel.cancelRun();
+  world.clock += 1000;
+  await panel.startRun();
+  panel.askRun(1, "");
+  world.clock += 1000;
+  world.port = 7000;
+  await panel.startRun();
+  assert.equal(starts().length, 0);
+  assert.match(panel.runError, /moved/);
+  await panel.tick();
+  panel.askRun(1, "");
+  world.clock += 1000;
+  await panel.startRun();
+  assert.match(panel.runError, /no such repo/);
+  assert.doesNotMatch(panel.runError, /a: fine/);
+});
+
+test("a live dispatcher is shown, and stopped where it runs", async () => {
+  const { world, panel } = machine({ running: "running: g1 on http://127.0.0.1:7000   (x)\n" });
+  await panel.tick();
+  assert.equal(panel.runs.g1.server, "http://127.0.0.1:7000");
+  await panel.stopRun();
+  const stop = world.dispatched.find((d) => d.words[0] === "g1" && d.words.length === 1);
+  assert.equal(stop.base, "http://127.0.0.1:7000");
+  assert.equal(panel.runs.g1.stopping, true);
+});
+
+test("run is refused off Lite, and with an old or no dispatcher", async () => {
+  for (const [enforcer, why] of [["", /dispatcher, 1\.15\.3/], ["1.14.1 /e/enforcer", /newest here is 1\.14\.1/]]) {
+    const { world, panel } = machine({ enforcer });
+    await panel.tick();
+    assert.match(panel.runBlocker(), why);
+    panel.askRun(1, "");
+    assert.equal(panel.runAsk, null);
+    assert.equal(world.dispatched.length, 0);
+  }
+  const { panel } = machine();
+  await panel.tick();
+  await panel.setEndpoint("hosted");
+  assert.ok(panel.runBlocker().startsWith(RUN_ONLY_LITE));
+  assert.equal(await panel.importPlan("/p.json"), false);
+});
+
+test("a new plan is imported into Lite's own directory and selected", async () => {
+  const { world, panel } = machine();
+  await panel.tick();
+  assert.equal(await panel.importPlan("rel.json"), false);
+  assert.equal(world.imports.length, 0);
+  assert.equal(await panel.importPlan("~/p.json"), true);
+  assert.deepEqual(world.imports[0], ["import", "/h/p.json", "--home", "/h/lite"]);
+  assert.match(panel.message, /^imported p/);
+  world.imported = { code: 1, stdout: "", stderr: "gwlite import: /p is not a plan document\n" };
+  assert.equal(await panel.importPlan("/p"), false);
+  assert.equal(panel.importError, "/p is not a plan document");
+});
+
+test("what is read from the dispatcher", () => {
+  assert.equal(runningOn("running: g1   (enforcer dispatch status g1)\n", "g1", "b"), "b");
+  assert.equal(runningOn("running: g10   (x)\n", "g1", "b"), "");
+  assert.deepEqual(statusLines("dispatcher: running\nworkers (1):\n  a  1 min\nneeds you: 1\n  answer: ! graphwatch\ngates open (0):\n  none\n"), ["dispatcher: running", "workers (1):", "  a  1 min"]);
+  assert.equal(enforcerFit("1.15.3"), true);
+  assert.equal(enforcerFit("2.0.0"), true);
+  assert.equal(enforcerFit("1.9.9"), false);
+  assert.deepEqual(startWords("g", 1, ""), ["g", "--workers", "1", "--attend"]);
+  assert.equal(importedId(`imported x (${ID}) hash a\n`), ID);
+});
+
+test("the shell hands the dispatcher the server and key, and clears what would point it elsewhere", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gw-run-"));
+  const fake = join(dir, "enforcer");
+  writeFileSync(fake, '#!/bin/sh\necho "$ENFORCER_BASE_URL $ENFORCER_API_KEY ${GRAPH_BASE_URL-unset} $(pwd) $*"\n');
+  chmodSync(fake, 0o755);
+  writeFileSync(join(dir, "token"), "test-key\n");
+  const out = execFileSync("sh", dispatchArgs({ enforcer: fake, base: "http://127.0.0.1:1", keyFile: join(dir, "token"), dir }, ["g1", "--workers", "1"], DISPATCH),
+    { env: { ...process.env, GRAPH_BASE_URL: "https://other.example" }, encoding: "utf8" });
+  assert.equal(out, `http://127.0.0.1:1 test-key unset ${dir} dispatch g1 --workers 1\n`);
+});
+
+test("the newest dispatcher installed is the one found", () => {
+  const home = mkdtempSync(join(tmpdir(), "gw-find-"));
+  for (const v of ["1.9.0", "1.15.6", "1.15.10"]) {
+    const root = join(home, ".claude/plugins/cache/instruxi/enforcer", v);
+    mkdirSync(join(root, "bin"), { recursive: true });
+    writeFileSync(join(root, "package.json"), `{\n  "name": "e",\n  "version": "${v}"\n}\n`);
+    writeFileSync(join(root, "bin/enforcer"), "#!/bin/sh\n");
+    chmodSync(join(root, "bin/enforcer"), 0o755);
+  }
+  const found = parseLocate(execFileSync("sh", ["-c", LOCATE], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" }));
+  assert.match(found.enforcer, /^1\.15\.10 .*1\.15\.10\/bin\/enforcer$/);
+});

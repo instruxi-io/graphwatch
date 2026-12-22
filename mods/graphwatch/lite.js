@@ -22,6 +22,15 @@ else lite="\${XDG_CONFIG_HOME:-$HOME/.config}/graphwatch-lite"; fi
 printf 'userHome=%s\\n' "$HOME"
 printf 'liteHome=%s\\n' "$lite"
 printf 'graphwatch=%s\\n' "$(find_bin graphwatch "$HOME/.local/bin/graphwatch" "$HOME/go/bin/graphwatch" /usr/local/bin/graphwatch /opt/homebrew/bin/graphwatch)"
+ver() {
+  p=$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")
+  sed -n 's/.*"version"[: ]*"\\([0-9.]*\\)".*/\\1/p' "$(dirname "$(dirname "$p")")/package.json" 2>/dev/null | head -n1
+}
+# The newest of the dispatchers installed: an old one must not win by being first on PATH.
+printf 'enforcer=%s\\n' "$(for c in "$(command -v enforcer 2>/dev/null)" "$HOME/.local/bin/enforcer" /usr/local/bin/enforcer /opt/homebrew/bin/enforcer "$HOME"/.claude/plugins/cache/instruxi/enforcer/*/bin/enforcer "$HOME"/.nvm/versions/node/*/bin/enforcer; do
+  [ -n "$c" ] && [ -x "$c" ] || continue
+  v=$(ver "$c"); [ -n "$v" ] && printf '%s %s\\n' "$v" "$c"
+done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)"
 printf 'gwlite=%s\\n' "$(find_bin gwlite "$HOME/.local/bin/gwlite" "$HOME/go/bin/gwlite" "$HOME/.local/lib/graphwatch-lite/gwlite" /usr/local/bin/gwlite /opt/homebrew/bin/gwlite /Applications/gwlite_app.app/Contents/MacOS/gwlite "$HOME/Applications/gwlite_app.app/Contents/MacOS/gwlite")"
 `;
 

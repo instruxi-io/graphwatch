@@ -83,6 +83,16 @@ export class PlanGraph extends View {
       this.opening = !!snapshot;
       this.reveal();
     }
+    // A step the panel was asked to show is selected and gone to, once.
+    const focus = props?.focus;
+    const go = focus && focus.at !== this.focused && snapshot?.nodes?.some((n) => n.id === focus.id);
+    if (go) {
+      this.focused = focus.at;
+      this.selected = focus.id;
+      this.build();
+      const box = this.laid?.at.get(focus.id);
+      if (box && this.width && !this.opening) this.goTo(toShow(box, this.laid, this.view()));
+    }
     // The selected step went: folded, deleted, or another plan.
     if (was !== this.selected) this.onSelect?.(this.selected);
   }
@@ -124,7 +134,7 @@ export class PlanGraph extends View {
     this.opening = false;
     const row = this.laid.rows[focusRow(this.laid)] ?? [];
     const busy = row.find((box) => ["running", "ready", "decide"].includes(box.node.state));
-    const box = busy ?? row[Math.floor(row.length / 2)];
+    const box = this.laid.at.get(this.selected) ?? busy ?? row[Math.floor(row.length / 2)];
     if (box) this.goTo(toShow(box, this.laid, this.view()));
   }
 
