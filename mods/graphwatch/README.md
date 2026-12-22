@@ -99,6 +99,13 @@ While it runs, the panel shows what `enforcer dispatch status` says, and
 ones finish their step. `--attend` keeps the dispatcher waiting while something
 needs you.
 
+The same Run, Stop and status are at the top of a plan's graph tab. There is
+none of them while an earlier epoch is shown. A dispatcher already running for
+the plan, started here or in a terminal (by id or slug), is shown with **Stop**,
+also after the tab is reopened, and no second one is started. Only a click starts
+a run; no key does. There is no palette entry for it, as a palette entry cannot
+tell which plan is on screen.
+
 It needs the dispatcher at 1.15.3 or newer (the newest one installed is used)
 and is offered for **Lite on this computer only**. For another endpoint start
 `enforcer dispatch` yourself. The shell that starts it reads Lite's key file and
@@ -113,6 +120,9 @@ passes the key to the dispatcher; the mod itself never reads it.
 panel work as before.
 
 ![The graph tab](../pictures/graph.png)
+
+**Run…**, **Stop** and the dispatcher's status are above the drawing (see
+[Run](#run)).
 
 The buttons under the plan's name switch the view; the choice is remembered.
 

@@ -730,7 +730,16 @@ export default class GraphWatch extends View {
     return out;
   }
 
-  /** The graph tab: the drawing, and under it what can be answered. */
+  /** Run and Stop above the drawing. An earlier epoch has neither. */
+  renderTabRun(t, read) {
+    const p = this.panel;
+    if (p.drawing.epoch || read?.data.history) return [this.note("Run and Stop are for the current epoch.", t.dim)];
+    // Until Lite is found, its own line says what is wrong.
+    if (p.endpoint().id === "lite" && !(p.tools && p.lite?.running)) return [];
+    return this.renderRun(t);
+  }
+
+  /** The graph tab: run or stop above, the drawing, and under it what can be answered. */
   renderGraphTab(t) {
     const p = this.panel;
     const read = p.snapshot();
@@ -750,6 +759,11 @@ export default class GraphWatch extends View {
     // Lite's line is only worth its room when something is wrong.
     const quiet = p.lite?.running && !p.graphsError && !p.message && p.tools?.graphwatch;
     if (!quiet && notes.length) root.child(v_flex().id("graph-notes").w_full().flex_none().p(10).gap(6).children(notes));
+    const bar = this.renderTabRun(t, read);
+    if (bar.length) {
+      root.child(v_flex().id("graph-run").w_full().flex_none().max_h(220).overflow_y_scroll()
+        .px(10).py(8).gap(6).border_b(1).border_color(t.border).children(bar));
+    }
     root.child(div().flex_1().min_h(0).w_full().child(this.graph));
     if (cards.length) {
       root.child(v_flex().id("graph-answers").w_full().flex_none().max_h(300).overflow_y_scroll()

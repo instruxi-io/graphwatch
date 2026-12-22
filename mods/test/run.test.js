@@ -154,3 +154,29 @@ test("the newest dispatcher installed is the one found", () => {
   const found = parseLocate(execFileSync("sh", ["-c", LOCATE], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" }));
   assert.match(found.enforcer, /^1\.15\.10 .*1\.15\.10\/bin\/enforcer$/);
 });
+
+test("a graph tab sees its plan's dispatcher, started by slug, and starts no second one", async () => {
+  const { world, panel, starts } = machine();
+  const exec = panel.host.exec;
+  panel.host.exec = async (cmd, args, opts) => {
+    if (args[0] === "graphs") return ok('[{"id":"g1","slug":"a-plan","name":"A"}]');
+    if (args[0] === "snapshot") return ok('{"graph":{"id":"g1","title":"A"},"nodes":[],"needs_you":[]}');
+    return exec(cmd, args, opts);
+  };
+  const tab = new Panel(panel.host, () => {}, "lite", { endpoint: "lite", base: "", keyFile: "", graph: "g1", name: "A" });
+  await tab.tick();
+  tab.askRun(1, "");
+  assert.match(tab.runAsk.sentence, /costs real money/);
+  // Started in a terminal between the question and the confirm.
+  world.running = "running: a-plan on http://127.0.0.1:7717   (x)\n";
+  world.clock += 1000;
+  await tab.startRun();
+  assert.equal(starts().length, 0);
+  assert.match(tab.runError, /already running/);
+  world.clock += 60000;
+  await tab.tick();
+  assert.equal(tab.runs.g1.server, "http://127.0.0.1:7717");
+  await tab.stopRun();
+  // The stop script is given the name alone.
+  assert.deepEqual(world.dispatched.at(-1).words, ["a-plan"]);
+});
