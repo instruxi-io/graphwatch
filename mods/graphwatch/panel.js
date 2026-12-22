@@ -231,7 +231,15 @@ export class Panel {
         this.graphsError = this.endpoint().kind === "lite" ? "" : error;
         return;
       }
-      if (this.pin) return await this.readSnapshot(this.pin.graph, flags, gen);
+      if (this.pin) {
+        await this.readSnapshot(this.pin.graph, flags, gen);
+        // The tab offers Run and Stop too, so it asks after its plan's dispatcher.
+        if (gen === this.gen && !this.runBlocker()) {
+          await this.readSlug(flags, gen);
+          if (gen === this.gen) await this.readRun(this.pin.graph, gen);
+        }
+        return;
+      }
       const r = await this.graphwatch(m.graphsArgs(flags));
       if (gen !== this.gen) return;
       if (r.code !== 0) {
@@ -303,6 +311,7 @@ export class Panel {
       this.drawing = { epoch, all: d.all, opened: [] };
       timelines.delete(this);
       this.confirm = null;
+      this.runAsk = null;
     } else if (all !== undefined) this.drawing = { ...d, all, opened: [] };
     else if (open?.length) this.drawing = { ...d, opened: [...d.opened, open] };
     else if (fold) this.drawing = { ...d, opened: d.opened.filter((ids) => !ids.includes(fold)) };
@@ -337,6 +346,25 @@ export class Panel {
   async readNodes(graph, flags, gen) {
     const r = await this.graphwatch(m.nodesArgs(graph, flags));
     if (gen === this.gen && r.code === 0) this.nodes[graph] = JSON.parse(r.stdout);
+  }
+
+  /** The pinned plan's slug: a dispatcher started in a terminal may be named by it. */
+  async readSlug(flags, gen) {
+    const graph = this.graphs[0];
+    if (!graph || graph.slug) return;
+    const r = await this.graphwatch(m.graphsArgs(flags));
+    if (gen !== this.gen || r.code !== 0) return;
+    graph.slug = m.parseGraphs(r.stdout).find((g) => g.id === graph.id)?.slug ?? "";
+  }
+
+  /** The dispatcher of `graph` in `dispatch status`, under whichever name it was started with, or null. */
+  liveDispatcher(stdout, graph) {
+    const slug = this.graphs.find((g) => g.id === graph)?.slug;
+    for (const name of [graph, slug].filter(Boolean).map(m.word)) {
+      const server = runner.runningOn(stdout, name, `http://127.0.0.1:${this.lite.port}`);
+      if (server) return { name, server };
+    }
+    return null;
   }
 
   /** Why this plan cannot be run from here, or "". */
@@ -375,17 +403,19 @@ export class Panel {
         this.runs[graph] = { server: "", lines: [], error: m.said(all), at: this.host.now() };
         return;
       }
-      const server = runner.runningOn(all.stdout, m.word(graph), mine);
+      const live = this.liveDispatcher(all.stdout, graph);
+      const server = live?.server ?? "";
+      const name = live?.name ?? held?.name ?? m.word(graph);
       let lines = [];
       // One that ran and ended is asked too: its last line says why.
       if (server === mine || (!server && held?.lines.length)) {
-        const one = await this.dispatch(["status", m.word(graph)]);
+        const one = await this.dispatch(["status", name]);
         if (gen !== this.gen) return;
         lines = one.code === 0 ? runner.statusLines(one.stdout) : [m.said(one)];
       }
-      this.runs[graph] = { server, lines, stopping: Boolean(server && held?.stopping), at: this.host.now() };
+      this.runs[graph] = { server, name, lines, stopping: Boolean(server && held?.stopping), at: this.host.now() };
     } catch (e) {
-      this.runs[graph] = { server: held?.server ?? "", lines: [], error: String(e?.message ?? e), at: this.host.now() };
+      this.runs[graph] = { server: held?.server ?? "", name: held?.name, lines: [], error: String(e?.message ?? e), at: this.host.now() };
     }
     this.changed();
   }
@@ -429,6 +459,13 @@ export class Panel {
       await this.probe();
       if (this.runAsk === c && c.gen === this.gen) {
         if (!this.lite.running || this.lite.port !== c.port) throw new Error(MOVED);
+        // One may have been started elsewhere since the last look.
+        const all = await this.dispatch(["status"]);
+        if (all.code === 0 && this.liveDispatcher(all.stdout, c.graph)) {
+          if (this.runs[c.graph]) this.runs[c.graph].at = 0;
+          throw new Error("A dispatcher is already running for this plan.");
+        }
+        if (this.runAsk !== c || c.gen !== this.gen) throw new Error("");
         // The preflight comes first and can take a while; the dispatcher then runs on its own.
         const r = await this.dispatch(runner.startWords(c.graph, c.workers, c.dir), { dir: c.dir, timeout: 180000 });
         if (c.gen === this.gen) {
@@ -456,7 +493,7 @@ export class Panel {
     this.runError = "";
     this.changed();
     try {
-      const r = await this.dispatch([m.word(graph)], { base: run.server, script: runner.STOP });
+      const r = await this.dispatch([run.name ?? m.word(graph)], { base: run.server, script: runner.STOP });
       if (r.code !== 0) this.runError = m.said(r);
       else run.stopping = true;
       run.at = 0;
