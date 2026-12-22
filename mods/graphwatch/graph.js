@@ -6,6 +6,9 @@
 //   refresh: this.graph.set_props({ snapshot });
 //   render:  div().flex_1().min_h(0).child(this.graph)
 //
+// With `onSelect(id | null)` the parent is told which step is selected, and it
+// shows that step's needs-you items itself, to answer them.
+//
 // `snapshot` is `graphwatch snapshot <graph> --json`, parsed; null before the
 // first read. The view starts no processes and writes nothing.
 
@@ -64,6 +67,8 @@ export class PlanGraph extends View {
 
   take(props) {
     const snapshot = props?.snapshot ?? null;
+    this.onSelect = props?.onSelect ?? null;
+    const was = this.selected;
     const key = snapshot ? `${snapshot.graph?.id}@${snapshot.epoch}` : null;
     held.get(this).snapshot = snapshot;
     const other = key !== this.key;
@@ -78,6 +83,8 @@ export class PlanGraph extends View {
       this.opening = !!snapshot;
       this.reveal();
     }
+    // The selected step went: folded, deleted, or another plan.
+    if (was !== this.selected) this.onSelect?.(this.selected);
   }
 
   // Lays the plan out. Done here, on a change, and not in render, which has less time.
@@ -142,6 +149,7 @@ export class PlanGraph extends View {
   select(id, cx) {
     const at = this.jump ?? this.scroll.offset();
     this.selected = id;
+    this.onSelect?.(id);
     this.build();
     const box = id && this.laid?.at.get(id);
     if (box) {
@@ -327,7 +335,8 @@ export class PlanGraph extends View {
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.select(null, cx)).child("✕")))
       .child(div().text_size(14).child(node.title || nodeName(node)))
       .child(div().text_color(t.dim).child([node.kind ?? "task", !node.folded && node.key, `layer ${node.layer}`].filter(Boolean).join(" · ")));
-    if (items.length) list.child(heading("Needs you")).children(items);
+    if (items.length && this.onSelect) list.child(heading("Needs you")).child(div().text_color(t.muted).child("Answered below the drawing."));
+    else if (items.length) list.child(heading("Needs you")).children(items);
     if (d.needs.length) list.child(heading(`Needs (${d.needs.length})`)).children(some(d.needs, "needs"));
     if (d.unblocks.length) list.child(heading(`Unblocks (${d.unblocks.length})`)).children(some(d.unblocks, "unblocks"));
     // The snapshot gives a folded step's id and nothing to name it by.

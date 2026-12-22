@@ -97,6 +97,7 @@ export function word(value) {
 export const graphsArgs = (flags) => ["graphs", "--json", ...flags];
 export const inboxArgs = (graph, flags) => ["inbox", word(graph), "--json", ...flags];
 export const nodesArgs = (graph, flags) => ["nodes", word(graph), "--json", ...flags];
+export const snapshotArgs = (graph, flags) => ["snapshot", word(graph), "--json", ...flags];
 export const watchArgv = (bin, graph, flags) => [bin, "--graph", word(graph), ...flags];
 
 /** Text fields an item needs beyond its buttons, by the action that takes them. */
@@ -317,14 +318,50 @@ export function openPlan(argv, spaces) {
 }
 
 /**
+ * The command that opens a graph's native drawing as a tab of this mod. The tab
+ * is kept in its space's core, and its props name local paths, so it goes in a
+ * space on this computer. Null when there is none.
+ */
+export function graphPlan({ endpoint, graph, name }, spaces) {
+  const args = {
+    mod: "graphwatch",
+    name: `graph: ${name}`,
+    props: { view: "graph", endpoint: endpoint.id, base: endpoint.base, keyFile: endpoint.keyFile, graph, name },
+  };
+  const active = spaces.find((s) => s.active);
+  if (active && !active.machine) return { name: "tab.new", args };
+  const local = spaces.find((s) => !s.machine);
+  return local ? { name: "tab.new", args: { space: local.id, ...args } } : null;
+}
+
+/**
+ * The tab a copy of this mod is in, when it can be told: the app does not say,
+ * but a copy starts as it is first shown, so it is the tab on screen. Null for
+ * a copy that is in no tab (an overlay or a layout's own block).
+ */
+export function ownTab({ overlay, panes, spaces }) {
+  if (overlay) return null;
+  const tab = spaces.find((s) => s.active)?.tabs.find((t) => t.active)?.id;
+  return panes.some((p) => p.mod === "graphwatch" && p.tab === tab) ? tab : null;
+}
+
+/** The needs-you items of a snapshot that belong to no drawn step: they are always listed. */
+export function looseItems(snapshot, itemsFor) {
+  const tied = new Set((snapshot?.nodes ?? []).flatMap((n) => itemsFor(snapshot, n)));
+  return (snapshot?.needs_you ?? []).filter((i) => !tied.has(i));
+}
+
+/**
  * Whether anybody can see this panel. A copy keeps its timers while its tab is
  * hidden, so without this it would go on running programs for nobody.
  */
-export function shown({ window, overlay, panes, spaces }) {
+export function shown({ window, overlay, panes, spaces, tab: own }) {
   if (window && window.visible === false) return false;
   if (overlay) return true;
   const mine = panes.filter((p) => p.mod === "graphwatch");
   if (mine.length === 0) return true; // a layout's own block
   const tab = spaces.find((s) => s.active)?.tabs.find((t) => t.active)?.id;
+  // Other copies (a graph tab beside a panel pane) do not count as this one.
+  if (own && mine.some((p) => p.tab === own)) return own === tab;
   return mine.some((p) => p.tab === tab);
 }

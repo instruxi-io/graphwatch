@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Panel } from "../graphwatch/panel.js";
+import { Panel, NO_SNAPSHOT } from "../graphwatch/panel.js";
 import { LOCATE, PROCESS, parseLocate, probeLite, startLite } from "../graphwatch/lite.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
@@ -301,4 +301,89 @@ test("the process probe tells a holder of the port from another program", { skip
   } finally {
     child.kill();
   }
+});
+
+const SNAP = {
+  graph: { id: "g2", title: "B" }, epoch: 1, counts: {}, edges: [],
+  nodes: [{ id: "n1", key: "ship", title: "ship", kind: "gate", state: "decide", layer: 0, order: 0, folded: null }],
+  needs_you: [{ type: "gate", id: "n1", node: "ship", options: ["ship"] }],
+};
+/** A graph tab pinned to g2 on the same machine; `answer` for snapshot comes from world.snap. */
+function graphTab(over = {}, pin = { graph: "g2", name: "B", base: "", keyFile: "" }, endpointId = "lite") {
+  const made = machine({ snap: ok(JSON.stringify(SNAP)), ...over });
+  const exec = made.host.exec;
+  made.host.exec = async (cmd, args, opts) => {
+    if (args[0] !== "snapshot") return exec(cmd, args, opts);
+    made.calls.push(args);
+    return made.world.snap;
+  };
+  const panel = new Panel(made.host, () => {}, endpointId, pin);
+  const confirm = () => {
+    made.world.clock += 1000;
+    return panel.answer();
+  };
+  return { ...made, panel, confirm };
+}
+
+test("a graph tab reads one snapshot a pass and answers through the same confirm", async () => {
+  const { panel, calls, world, confirm } = graphTab();
+  await panel.tick();
+  assert.deepEqual(calls.map((a) => a[0]), ["snapshot"]);
+  assert.deepEqual(calls[0].slice(0, 3), ["snapshot", "g2", "--json"]);
+  assert.equal(panel.snapshot().data.nodes.length, 1);
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  assert.match(panel.confirm.sentence, /Plan “B” on Lite/);
+  await panel.answer();
+  assert.ok(!calls.some((a) => a[0] === "decide"), "a second click at once is not taken");
+  world.run = { pid: 10, port: 9999 };
+  await confirm();
+  assert.ok(!calls.some((a) => a[0] === "decide"), "Lite moved: nothing is sent");
+  assert.match(panel.errors.n1, /has changed/);
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  await confirm();
+  assert.deepEqual(calls.find((a) => a[0] === "decide").slice(0, 4), ["decide", "g2", "n1", "ship"]);
+});
+
+test("a graph tab keeps the snapshot off the panel and drops a question that is gone", async () => {
+  const { panel, world } = graphTab();
+  await panel.tick();
+  assert.ok(!Object.values(panel).some((v) => v?.data?.nodes));
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  world.snap = ok(JSON.stringify({ ...SNAP, needs_you: [] }));
+  await panel.tick();
+  assert.equal(panel.confirm, null);
+});
+
+test("a graphwatch without snapshot is said plainly, and another failure in its own words", async () => {
+  const { panel, world } = graphTab({ snap: { code: 2, stdout: "", stderr: 'graphwatch: unknown command "snapshot"\n\nusage: graphwatch <command>' } });
+  await panel.tick();
+  assert.equal(panel.graphsError, NO_SNAPSHOT);
+  assert.equal(panel.snapshot(), null);
+  world.snap = { code: 1, stdout: "", stderr: "graphwatch: no graph g2" };
+  await panel.tick();
+  assert.equal(panel.graphsError, "no graph g2");
+});
+
+test("a graph tab never moves to another endpoint when its own is removed or reused", async () => {
+  const saved = [{ id: "e1", name: "gw", kind: "url", base: "https://other.example.com", keyFile: "" }];
+  for (const list of [[], saved]) {
+    const { panel, calls } = graphTab({ saved: list }, { graph: "g2", name: "B", base: "https://gw.example.com", keyFile: "" }, "e1");
+    await panel.tick();
+    assert.deepEqual(calls, []);
+    assert.match(panel.graphsError, /removed or changed/);
+  }
+});
+
+test("Open draws the plan in a tab, and a graphwatch without snapshot opens none", async () => {
+  const spaces = [{ id: "s1", active: true }];
+  const made = machine();
+  await made.panel.tick();
+  const plan = await made.panel.draw(spaces);
+  assert.equal(plan.name, "tab.new");
+  assert.equal(plan.args.mod, "graphwatch");
+  assert.equal(plan.args.props.graph, "g2");
+  assert.equal(plan.args.argv, undefined);
+  made.world.answer = { code: 2, stdout: "", stderr: 'graphwatch: unknown command "snapshot"' };
+  assert.deepEqual(await made.panel.draw(spaces), { error: NO_SNAPSHOT });
+  assert.equal((await made.panel.watch(spaces)).args.argv[0], "/bin/graphwatch");
 });

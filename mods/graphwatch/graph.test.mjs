@@ -197,3 +197,14 @@ test("it scrolls to the work once it has a width, and again only for another epo
   view.update({ snapshot: { ...forty(), epoch: 3 } });
   assert.equal(scrolled.length, 2);
 });
+
+test("the parent is told the selected step, and that it went", () => {
+  const told = [];
+  const view = new PlanGraph();
+  view.init({ snapshot: small(), onSelect: (id) => told.push(id) }, cx);
+  size(view);
+  find(view, "step-signoff").handlers.on_click({}, cx);
+  assert.ok(words(view).includes("Answered below the drawing."));
+  view.update({ snapshot: { ...small(), nodes: small().nodes.filter((n) => n.id !== "signoff") }, onSelect: (id) => told.push(id) });
+  assert.deepEqual(told, ["signoff", null]);
+});

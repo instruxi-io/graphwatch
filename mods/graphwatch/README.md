@@ -36,12 +36,32 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
   endpoint changed since you were asked. A refusal is shown in the server's own words. A gate that lists
   no options takes a typed decision; unless the gate names which answers
   proceed, any answer lets the work go on.
-- **Open** starts `graphwatch --graph <id>` in a terminal on this computer.
+- **Open** draws the plan natively in a tab of its own (below). **Terminal
+  view** starts `graphwatch --graph <id>` in a terminal on this computer.
 - It reads only while it can be seen, and only some needs-you lists per pass:
   12 at a time until all have been read once (about half a minute for 100
   graphs), then 4, so with many graphs a count can be over a minute old.
 
 ![Confirming an answer](../pictures/confirm.png)
+
+## The graph tab
+
+**Open** shows the chosen plan drawn natively in a tab of its own: top to
+bottom, prerequisites above, with `graphwatch`'s marks and colours. It needs a
+`graphwatch` with the `snapshot` command; v0.13.2 and older have none. There
+**Open** says so and opens nothing, and **Terminal view** and the rest of the
+panel work as before.
+
+![The graph tab](../pictures/graph.png)
+
+Click a step for its details at the side. What it needs from you appears under
+the drawing as the same card the panel shows, with the same confirm and the same
+checks on the endpoint. Items that belong to no drawn step are listed there all
+the time. The tab reads again every few seconds while it is on screen. If Lite
+stops, the last drawing stays, marked as such, with nothing to answer.
+
+A tab stays with the endpoint it was opened for: if that endpoint is removed,
+the tab says so and reads nothing.
 
 ## Endpoints
 

@@ -1,5 +1,7 @@
 // What `herdr-app check` draws: every part of the panel, and no process run.
 
+import { small } from "./graph-samples.js";
+
 export function sample(panel) {
   panel.tools = { graphwatch: "graphwatch", gwlite: "gwlite", liteHome: "/sample", userHome: "/sample" };
   panel.lite = { running: true, port: 7717, reason: "" };
@@ -24,4 +26,13 @@ export function sample(panel) {
   };
   panel.confirm = { item: "n1", graph: "g1", gen: panel.gen, args: [], sentence: "Decide “ship” on ship?" };
   panel.errors = { r1: "409 sample: what a refused answer looks like" };
+}
+
+/** The graph tab's: a small plan and its two questions. */
+export function sampleGraph(panel) {
+  const data = small();
+  panel.tools = { graphwatch: "graphwatch", gwlite: "gwlite", liteHome: "/sample", userHome: "/sample" };
+  panel.lite = { running: true, port: 7717, reason: "" };
+  panel.counts = { [panel.selected]: { at: 1, error: "", items: data.needs_you } };
+  return data;
 }

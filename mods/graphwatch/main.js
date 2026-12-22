@@ -1,4 +1,6 @@
 // Graph Watch: the endpoints, the graphs, what waits on you, and Start Lite.
+// Opened with props `{view: "graph", …}` it is instead the graph tab: one plan
+// drawn natively, with the same cards and the same confirm to answer it.
 // All plan data comes from the `graphwatch` command line (--json), which holds
 // the sign-in and the needs-you rules; this file only draws and presses.
 
@@ -8,8 +10,10 @@ import {
   exec, hc, readTextFile, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
-import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown } from "./model.js";
-import { sample } from "./sample.js";
+import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown, ownTab, looseItems } from "./model.js";
+import { PlanGraph } from "./graph.js";
+import { itemsFor } from "./graph-layout.js";
+import { sample, sampleGraph } from "./sample.js";
 
 const SAVED = "graphwatch.endpoints";
 const LAST = "graphwatch.endpoint";
@@ -22,6 +26,7 @@ export default class GraphWatch extends View {
     this.adding = false;
     this.addError = "";
     this.openError = "";
+    this.opening = false;
     this.redraw = false;
     this.filter = "";
     const host = {
@@ -49,9 +54,27 @@ export default class GraphWatch extends View {
       saveClosed: (map) => setShared(CLOSED, map),
     };
     this.timers = [];
-    this.panel = new Panel(host, () => { this.redraw = true; }, shared(LAST) ?? "lite");
+    const given = props();
+    this.pinned = given?.view === "graph" ? given : null;
+    this.step = null;
+    this.drawnText = null;
+    this.tab = undefined;
+    this.panel = new Panel(host, () => { this.redraw = true; },
+      this.pinned ? this.pinned.endpoint : shared(LAST) ?? "lite", this.pinned);
+    // Told by the drawing which step is selected. It has no context of ours, so
+    // the clock redraws.
+    this.onStep = (id) => {
+      if (id === this.step) return;
+      this.step = id;
+      this.panel.message = "";
+      // A question asked about another step is not left waiting out of sight.
+      if (this.panel.confirm) this.panel.cancel();
+      this.redraw = true;
+    };
+    if (this.pinned) this.graph = cx.new(PlanGraph, { snapshot: null, onSelect: this.onStep });
     if (checking()) {
-      sample(this.panel);
+      if (this.pinned) this.graph.set_props({ snapshot: sampleGraph(this.panel), onSelect: this.onStep });
+      else sample(this.panel);
       this.makeInputs();
       return;
     }
@@ -66,7 +89,10 @@ export default class GraphWatch extends View {
   pulse(cx) {
     const now = Date.now();
     this.timers = this.timers.filter((t) => (t.at > now ? true : (t.done(), false)));
-    const visible = shown({ window: window(), overlay: props()?.overlay, panes: panes(), spaces: spaces() });
+    const where = { window: window(), overlay: props()?.overlay, panes: panes(), spaces: spaces() };
+    // Looked for again if this copy's pane was moved to another tab.
+    if (!this.tab || !where.panes.some((p) => p.mod === "graphwatch" && p.tab === this.tab)) this.tab = ownTab(where);
+    const visible = shown({ ...where, tab: this.tab });
     if (visible && now - this.last >= POLL_MS) {
       this.last = now;
       cx.spawn(async (cx) => {
@@ -86,6 +112,11 @@ export default class GraphWatch extends View {
     if (!this.redraw) return;
     this.redraw = false;
     this.makeInputs();
+    const read = this.pinned && this.panel.snapshot();
+    if (read && read.text !== this.drawnText) {
+      this.drawnText = read.text;
+      this.graph.set_props({ snapshot: read.data, onSelect: this.onStep });
+    }
     cx.notify();
   }
 
@@ -117,23 +148,34 @@ export default class GraphWatch extends View {
     });
   }
 
-  async open() {
-    const plan = await this.panel.watch(spaces());
-    if (!plan) return;
-    if (plan.error) {
-      this.openError = plan.error;
-      this.redraw = true;
-      return;
-    }
+  /** Open: the plan drawn natively in a tab. Terminal view: graphwatch's own. */
+  open() {
+    return this.launch(() => this.panel.draw(spaces()));
+  }
+
+  terminal() {
+    return this.launch(() => this.panel.watch(spaces()));
+  }
+
+  /** Runs the command `make` gives, or shows why not. One at a time: a double click opens one tab. */
+  async launch(make) {
+    if (this.opening) return;
+    this.opening = true;
+    this.openError = "";
+    this.redraw = true;
     try {
-      // Over the window the tab would open behind this dialog.
-      if (props()?.overlay) closeOverlay(props().overlay);
-      run(plan.name, plan.args);
-      this.openError = "";
+      const plan = await make();
+      if (plan?.error) this.openError = plan.error;
+      else if (plan) {
+        // Over the window the tab would open behind this dialog.
+        if (props()?.overlay) closeOverlay(props().overlay);
+        run(plan.name, plan.args);
+      }
     } catch (e) {
       this.openError = String(e?.message ?? e);
-      this.redraw = true;
     }
+    this.opening = false;
+    this.redraw = true;
   }
 
   button(id, label, t, onClick, primary = false) {
@@ -234,7 +276,10 @@ export default class GraphWatch extends View {
       const mark = c?.error ? "?" : n === undefined ? "…" : needing(n);
       return row(`g-${g.id}`, r.depth)
         .when(g.id === p.selected, (el) => el.bg(t.selected))
-        .on_click((_e, cx) => this.act(cx, () => p.select(g.id)))
+        .on_click((_e, cx) => this.act(cx, () => {
+          this.openError = "";
+          return p.select(g.id);
+        }))
         .child(div().w(10).flex_none())
         .child(name(graphLabel(g, p.graphs)))
         .when(Boolean(r.where), (el) => el.child(div().flex_none().text_color(t.dim).child(r.where)))
@@ -286,7 +331,8 @@ export default class GraphWatch extends View {
     const out = [
       h_flex().w_full().flex_none().gap(8).items_center().pt(6).border_t(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(planName(graph, p.graphs)))
-        .child(this.button("open", "Open", t, () => this.open())),
+        .child(this.button("open", "Open", t, () => this.open(), true))
+        .child(this.button("terminal", "Terminal view", t, () => this.terminal())),
       h_flex().w_full().flex_none().flex_wrap().gap(10).children(
         stepCounts(p.nodes[graph.id], c?.items).map((s) => h_flex().gap(4)
           .child(div().text_color(t[s.color]).child(s.mark))
@@ -302,8 +348,38 @@ export default class GraphWatch extends View {
     return out;
   }
 
+  /** The graph tab: the drawing, and under it what can be answered. */
+  renderGraphTab(t) {
+    const p = this.panel;
+    const read = p.snapshot();
+    const items = p.counts[p.selected]?.items ?? [];
+    const node = read?.data.nodes.find((n) => n.id === this.step);
+    // Matched against the list being answered from, which is empty when reading has stopped.
+    const listed = { needs_you: items, nodes: read?.data.nodes };
+    const mine = node ? itemsFor(listed, node) : [];
+    const loose = looseItems(listed, itemsFor);
+    const notes = [...this.renderLite(t)];
+    if (p.tools && !p.tools.graphwatch) notes.push(this.note("graphwatch was not found on PATH, in ~/.local/bin, ~/go/bin, /usr/local/bin or /opt/homebrew/bin.", t.blocked));
+    if (p.graphsError) notes.push(this.note(p.graphsError, t.blocked));
+    if (read && (p.graphsError || !p.loaded)) notes.push(this.note("The drawing is the last one read.", t.muted));
+    if (p.message) notes.push(this.note(p.message, t.ansi6));
+    const cards = [...mine, ...loose].map((item) => this.renderItem(item, t));
+    const root = v_flex().id("graph-tab").size_full().bg(t.surface).text_color(t.foreground).text_size(12);
+    // Lite's line is only worth its room when something is wrong.
+    const quiet = p.lite?.running && !p.graphsError && !p.message && p.tools?.graphwatch;
+    if (!quiet && notes.length) root.child(v_flex().id("graph-notes").w_full().flex_none().p(10).gap(6).children(notes));
+    root.child(div().flex_1().min_h(0).w_full().child(this.graph));
+    if (cards.length) {
+      root.child(v_flex().id("graph-answers").w_full().flex_none().max_h(300).overflow_y_scroll()
+        .p(10).gap(8).border_t(1).border_color(t.border)
+        .child(v_flex().w_full().max_w(700).flex_none().gap(8).children(cards)));
+    }
+    return root;
+  }
+
   render() {
     const t = theme();
+    if (this.pinned) return this.renderGraphTab(t);
     const p = this.panel;
     const all = totals(p.graphs, p.counts);
     const badge = !p.loaded ? "" : `${all.needs} need${all.needs === 1 ? "s" : ""} you${all.read < all.of ? ` · read ${all.read} of ${all.of} graphs` : ""}`;

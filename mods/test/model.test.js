@@ -214,3 +214,30 @@ test("graphs never read are read in bigger batches than re-reads", () => {
   }
   assert.equal(m.dueGraphs(graphs, counts, "g0", 4, 12).length, 5);
 });
+
+test("the graph tab opens in a space on this computer, pinned to its endpoint", () => {
+  const what = { endpoint: { id: "e1", base: "https://gw.example.com", keyFile: "" }, graph: "g", name: "A/B" };
+  const here = m.graphPlan(what, [{ id: "s1", active: true }]);
+  assert.equal(here.name, "tab.new");
+  assert.equal(here.args.mod, "graphwatch");
+  assert.deepEqual(here.args.props, { view: "graph", endpoint: "e1", base: "https://gw.example.com", keyFile: "", graph: "g", name: "A/B" });
+  assert.equal(here.args.space, undefined);
+  assert.equal(m.graphPlan(what, [{ id: "r", active: true, machine: "box" }, { id: "l" }]).args.space, "l");
+  assert.equal(m.graphPlan(what, [{ id: "r", active: true, machine: "box" }]), null);
+});
+
+test("a copy in a hidden tab does not count another copy's tab as its own", () => {
+  const spaces = [{ active: true, tabs: [{ id: "t1", active: true }, { id: "t2" }] }];
+  const panes = [{ mod: "graphwatch", tab: "t1" }, { mod: "graphwatch", tab: "t2" }];
+  assert.equal(m.ownTab({ panes, spaces }), "t1");
+  assert.equal(m.ownTab({ panes, spaces, overlay: "o" }), null);
+  assert.equal(m.shown({ panes, spaces, tab: "t2" }), false);
+  assert.equal(m.shown({ panes, spaces, tab: "t1" }), true);
+});
+
+test("needs-you items with no drawn step are listed anyway", () => {
+  const items = [{ type: "gate", id: "n1", node: "ship" }, { type: "review", id: "r", node: "" }];
+  const tied = (s, n) => s.needs_you.filter((i) => i.id === n.id);
+  assert.deepEqual(m.looseItems({ nodes: [{ id: "n1" }], needs_you: items }, tied), [items[1]]);
+  assert.deepEqual(m.looseItems({ needs_you: items }, tied), items);
+});

@@ -12,10 +12,24 @@ export const CONFIRM_MS = 500;
 
 const MOVED = "Where this would go has changed (Lite moved, or the endpoint was edited). Nothing was sent; try again.";
 
+export const NO_SNAPSHOT = "This graphwatch has no `snapshot` command, so it cannot draw a plan natively. Use Terminal view, or update graphwatch.";
+
+const NO_SPACE = "Open a space on this computer first: the graph tab goes in one.";
+
+const noSnapshot = (r) => /unknown command "snapshot"/.test(r.stderr);
+
+const GONE = "The endpoint this tab was opened for has been removed or changed. Close the tab and open the graph from the panel again.";
+
+// The snapshot each pinned panel read last, kept off its properties: the app
+// copies what a view can reach before an update and gives up past 10,000 objects.
+const snapshots = new WeakMap();
+
 export class Panel {
-  constructor(host, changed = () => {}, endpointId = "lite") {
+  /** `pin` ({ graph, name, base, keyFile }) holds this panel to one graph of one endpoint, for the graph tab. */
+  constructor(host, changed = () => {}, endpointId = "lite", pin = null) {
     this.host = host;
     this.changed = changed;
+    this.pin = pin;
     this.gen = 0; // bumped when the endpoint changes: what was read for the old one is dropped
     this.tools = null;
     this.lite = null;
@@ -39,6 +53,17 @@ export class Panel {
     this.confirm = null;
     this.errors = {}; // item id -> why its answer was not taken
     this.message = "";
+    snapshots.delete(this);
+    if (this.pin) {
+      this.selected = this.pin.graph;
+      this.chosen = true;
+      this.graphs = [{ id: this.pin.graph, slug: "", name: this.pin.name, folder: "" }];
+    }
+  }
+
+  /** The pinned graph's last snapshot as { data, text }, or null. */
+  snapshot() {
+    return snapshots.get(this) ?? null;
   }
 
   endpoints() {
@@ -47,10 +72,16 @@ export class Panel {
 
   endpoint() {
     const all = this.endpoints();
-    return all.find((e) => e.id === this.endpointId) ?? all[0];
+    const found = all.find((e) => e.id === this.endpointId);
+    if (!this.pin) return found ?? all[0];
+    // An id is used again after a removal, so the address has to match too:
+    // a tab never moves to another server by itself.
+    if (found && found.base === this.pin.base && found.keyFile === this.pin.keyFile) return found;
+    return { id: this.endpointId, name: "a removed endpoint", kind: "gone", base: "", keyFile: "" };
   }
 
   flags() {
+    if (this.endpoint().kind === "gone") return { error: GONE };
     return m.endpointFlags(this.endpoint(), {
       lite: this.lite,
       liteHome: this.tools?.liteHome ?? "",
@@ -141,6 +172,7 @@ export class Panel {
         this.graphsError = this.endpoint().kind === "lite" ? "" : error;
         return;
       }
+      if (this.pin) return await this.readSnapshot(this.pin.graph, flags, gen);
       const r = await this.graphwatch(m.graphsArgs(flags));
       if (gen !== this.gen) return;
       if (r.code !== 0) {
@@ -164,6 +196,28 @@ export class Panel {
     }
   }
 
+  /** The graph tab's read: the drawing and its needs-you list in one. */
+  async readSnapshot(graph, flags, gen) {
+    const r = await this.graphwatch(m.snapshotArgs(graph, flags));
+    if (gen !== this.gen) return;
+    if (r.code !== 0) {
+      this.graphsError = noSnapshot(r) ? NO_SNAPSHOT : m.said(r);
+      return;
+    }
+    let held = snapshots.get(this);
+    if (held?.text !== r.stdout) snapshots.set(this, (held = { text: r.stdout, data: JSON.parse(r.stdout) }));
+    this.loaded = true;
+    this.graphsError = "";
+    this.setItems(graph, { items: held.data.needs_you ?? [], at: this.host.now(), error: "" });
+  }
+
+  setItems(graph, next) {
+    this.counts[graph] = next;
+    // A question that is gone takes its pending confirm with it.
+    if (this.confirm?.graph === graph && next.items && !next.items.some((i) => i.id === this.confirm.item)) this.confirm = null;
+    this.changed();
+  }
+
   async readInbox(graph, flags, gen) {
     const at = this.host.now();
     let next;
@@ -174,10 +228,7 @@ export class Panel {
       next = { ...this.counts[graph], at, error: String(e?.message ?? e) };
     }
     if (gen !== this.gen) return;
-    this.counts[graph] = next;
-    // A question that is gone takes its pending confirm with it.
-    if (this.confirm?.graph === graph && next.items && !next.items.some((i) => i.id === this.confirm.item)) this.confirm = null;
-    this.changed();
+    this.setItems(graph, next);
   }
 
   async readNodes(graph, flags, gen) {
@@ -263,6 +314,21 @@ export class Panel {
     if (this.confirm === c) this.confirm = null;
     this.changed();
     return this.tick();
+  }
+
+  /**
+   * The command that opens the selected graph drawn natively, or { error }.
+   * graphwatch is asked first, so that one which cannot draw it opens no tab.
+   */
+  async draw(spaces) {
+    const graph = this.graphs.find((g) => g.id === this.selected);
+    if (!graph || !this.tools?.graphwatch) return null;
+    const [gen, endpoint] = [this.gen, this.endpoint()];
+    const r = await this.graphwatch(["help", "snapshot"]);
+    if (gen !== this.gen || graph.id !== this.selected) return null;
+    if (noSnapshot(r)) return { error: NO_SNAPSHOT };
+    const plan = m.graphPlan({ endpoint, graph: graph.id, name: m.planName(graph, this.graphs) }, spaces);
+    return plan ?? { error: NO_SPACE };
   }
 
   /** The command that opens the selected graph's live view, or { error }. */
