@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Panel, NO_SNAPSHOT } from "../graphwatch/panel.js";
+import { tabKey } from "../graphwatch/model.js";
 import { LOCATE, PROCESS, parseLocate, probeLite, startLite } from "../graphwatch/lite.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
@@ -386,4 +387,123 @@ test("Open draws the plan in a tab, and a graphwatch without snapshot opens none
   made.world.answer = { code: 2, stdout: "", stderr: 'graphwatch: unknown command "snapshot"' };
   assert.deepEqual(await made.panel.draw(spaces), { error: NO_SNAPSHOT });
   assert.equal((await made.panel.watch(spaces)).args.argv[0], "/bin/graphwatch");
+});
+
+/** A graph tab whose next snapshot reads wait until the test lets them finish. */
+function slowTab() {
+  const made = graphTab();
+  const exec = made.host.exec;
+  made.waiting = [];
+  made.slow = false;
+  made.host.exec = (cmd, args, opts) => (args[0] === "snapshot" && made.slow
+    ? new Promise((done) => {
+      made.calls.push(args);
+      made.waiting.push((list = SNAP.needs_you) => done(ok(JSON.stringify({ ...SNAP, needs_you: list }))));
+    })
+    : exec(cmd, args, opts));
+  return made;
+}
+const settle = () => new Promise((done) => setTimeout(done, 20));
+const reads = (calls) => calls.filter((a) => a[0] === "snapshot").length;
+
+test("the clock never queues a read behind a slow one, and waits as long as it took", async () => {
+  const made = slowTab();
+  const { panel, world, calls } = made;
+  made.slow = true;
+  const first = panel.poll();
+  await settle();
+  panel.poll();
+  world.clock = 13000;
+  made.waiting.shift()();
+  await settle();
+  assert.equal(reads(calls), 1, "nothing was queued behind it");
+  await first;
+  made.slow = false;
+  world.clock = 25000;
+  await panel.poll();
+  assert.equal(reads(calls), 1, "13 s read: not again after 12 s");
+  world.clock = 26000;
+  await panel.poll();
+  assert.equal(reads(calls), 2);
+});
+
+test("the wait after a read is bounded", async () => {
+  const made = slowTab();
+  const { panel, world, calls } = made;
+  made.slow = true;
+  const first = panel.poll();
+  await settle();
+  world.clock = 300000;
+  made.waiting.shift()();
+  await first;
+  made.slow = false;
+  world.clock = 330000;
+  await panel.poll();
+  assert.equal(reads(calls), 2);
+});
+
+test("a read started before an answer does not list the answered card again", async () => {
+  const made = slowTab();
+  const { panel, calls, confirm } = made;
+  await panel.tick();
+  made.slow = true;
+  const old = panel.tick();
+  await settle();
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  await confirm();
+  assert.deepEqual(panel.counts.g2.items, [], "an answered card goes at once");
+  made.waiting.shift()();
+  await settle();
+  assert.deepEqual(panel.counts.g2.items, [], "the older read is dropped");
+  made.waiting.shift()([]);
+  await old;
+  assert.equal(calls.filter((a) => a[0] === "decide").length, 1);
+});
+
+test("after a failed read nothing can be answered until one succeeds", async () => {
+  const { panel, world, calls, confirm } = graphTab();
+  const good = world.snap;
+  await panel.tick();
+  const item = panel.counts.g2.items[0];
+  panel.ask(item, "ship", {});
+  world.snap = { code: 1, stdout: "", stderr: "graphwatch: timeout" };
+  await panel.tick();
+  assert.equal(panel.confirm, null, "the pending question is dropped");
+  assert.equal(panel.stale("g2"), true);
+  panel.ask(item, "ship", {});
+  assert.equal(panel.confirm, null);
+  await confirm();
+  assert.ok(!calls.some((a) => a[0] === "decide"));
+  world.snap = good;
+  await panel.tick();
+  assert.equal(panel.stale("g2"), false);
+  panel.ask(item, "ship", {});
+  assert.ok(panel.confirm);
+});
+
+test("the panel's cards too are not answerable after their read failed", async () => {
+  const { panel, host, calls, confirm } = machine();
+  await panel.tick();
+  const item = panel.counts.g2.items[0];
+  panel.ask(item, "ship", {});
+  const exec = host.exec;
+  host.exec = async (cmd, args, opts) => (args[0] === "inbox" ? { code: 1, stdout: "", stderr: "graphwatch: timeout" } : exec(cmd, args, opts));
+  await panel.tick();
+  assert.equal(panel.confirm, null);
+  panel.ask(item, "ship", {});
+  assert.equal(panel.confirm, null);
+  await confirm();
+  assert.ok(!calls.some((a) => a[0] === "decide"));
+});
+
+test("Open goes to the tab already showing that graph", async () => {
+  const made = machine();
+  await made.panel.tick();
+  const spaces = [{ id: "s1", active: true, tabs: [{ id: "t1", name: "1", active: true }, { id: "t2", name: "graph: B" }] }];
+  const panes = [{ mod: "graphwatch", tab: "t2" }];
+  made.host.openTabs = () => ({ [tabKey({ endpoint: "lite", base: "", keyFile: "", graph: "g2" })]: "t2" });
+  assert.deepEqual(await made.panel.draw(spaces, panes), { name: "tab.select", args: { id: "t2" } });
+  assert.equal((await made.panel.draw(spaces, [])).name, "tab.new", "its pane is gone");
+  spaces[0].tabs[1].name = "something else";
+  assert.equal((await made.panel.draw(spaces, panes)).name, "tab.new", "renamed, or another graph's");
 });

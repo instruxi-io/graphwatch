@@ -98,6 +98,8 @@ export const graphsArgs = (flags) => ["graphs", "--json", ...flags];
 export const inboxArgs = (graph, flags) => ["inbox", word(graph), "--json", ...flags];
 export const nodesArgs = (graph, flags) => ["nodes", word(graph), "--json", ...flags];
 export const snapshotArgs = (graph, flags) => ["snapshot", word(graph), "--json", ...flags];
+/** What a graph tab is known by: the graph and the endpoint it was opened for. */
+export const tabKey = (t) => JSON.stringify([t.endpoint, t.base, t.keyFile, t.graph]);
 export const watchArgv = (bin, graph, flags) => [bin, "--graph", word(graph), ...flags];
 
 /** Text fields an item needs beyond its buttons, by the action that takes them. */
@@ -317,6 +319,18 @@ export function openPlan(argv, spaces) {
   return { name: "space.new", args: { machine: "", argv, name: "graphwatch" } };
 }
 
+const tabName = (name) => `graph: ${name}`;
+
+/**
+ * Whether tab `id` still shows the graph called `name` in a graph tab: it is
+ * there, still under its name, with a pane of this mod. A tab somebody renamed
+ * is not taken for it, so at worst a second one opens.
+ */
+export function isGraphTab(id, name, spaces, panes) {
+  return spaces.some((s) => s.tabs?.some((t) => t.id === id && t.name === tabName(name)))
+    && panes.some((p) => p.mod === "graphwatch" && p.tab === id);
+}
+
 /**
  * The command that opens a graph's native drawing as a tab of this mod. The tab
  * is kept in its space's core, and its props name local paths, so it goes in a
@@ -325,7 +339,7 @@ export function openPlan(argv, spaces) {
 export function graphPlan({ endpoint, graph, name }, spaces) {
   const args = {
     mod: "graphwatch",
-    name: `graph: ${name}`,
+    name: tabName(name),
     props: { view: "graph", endpoint: endpoint.id, base: endpoint.base, keyFile: endpoint.keyFile, graph, name },
   };
   const active = spaces.find((s) => s.active);

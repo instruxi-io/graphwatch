@@ -60,6 +60,10 @@ checks on the endpoint. Items that belong to no drawn step are listed there all
 the time. The tab reads again every few seconds while it is on screen. If Lite
 stops, the last drawing stays, marked as such, with nothing to answer.
 
+**Open** goes back to a graph's tab if one is open. A read that takes long is
+given as long again (at most 30 seconds) before the next. After a failed read
+nothing can be answered until one succeeds.
+
 A tab stays with the endpoint it was opened for: if that endpoint is removed,
 the tab says so and reads nothing.
 
@@ -106,7 +110,7 @@ launcher start have not been tried.
 ## Develop
 
 ```bash
-node --test "mods/**/*.test.js"
+node --test "mods/**/*.test.js" "mods/**/*.test.mjs"
 herdr-app check mods/graphwatch   # draws sample data, runs nothing
 ```
 

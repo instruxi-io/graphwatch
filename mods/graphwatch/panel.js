@@ -2,13 +2,19 @@
 // The window is handed in as `host`, so this runs under `node --test` too.
 //
 // host: exec(cmd, args, opts), hc(args), readTextFile(path), health(port),
-//       sleep(ms), now(), saved(), save(list), closed(), saveClosed(map)
+//       sleep(ms), now(), saved(), save(list), closed(), saveClosed(map),
+//       openTabs()
 
 import * as m from "./model.js";
 import { locate, probeLite, startLite } from "./lite.js";
 
 /** Confirm is not taken this soon after the question: a double click's second press. */
 export const CONFIRM_MS = 500;
+
+/** The longest the clock waits after a slow read before the next. */
+export const MAX_WAIT_MS = 30000;
+
+const STALE = "This could not be read just now, so nothing can be answered until it is.";
 
 const MOVED = "Where this would go has changed (Lite moved, or the endpoint was edited). Nothing was sent; try again.";
 
@@ -36,6 +42,8 @@ export class Panel {
     this.endpointId = endpointId;
     this.busy = false;
     this.again = false;
+    this.nextAt = 0; // when the clock may read again
+    this.stamp = 0; // bumped around an answer: what a read started before it says is dropped
     this.starting = false;
     this.answering = false;
     this.startError = "";
@@ -138,6 +146,27 @@ export class Panel {
     return this.host.exec(this.tools.graphwatch, args, { timeout: 30000 });
   }
 
+  /** Whether the clock may start a pass: none runs, and a slow one has had its own length of rest. */
+  due() {
+    return !this.busy && this.host.now() >= this.nextAt;
+  }
+
+  /** The clock's pass. Unlike one a person asked for, it is never queued. */
+  poll() {
+    return this.due() ? this.tick() : Promise.resolve();
+  }
+
+  /** Whether what would be answered is older than a read that failed. */
+  stale(graph) {
+    return Boolean(this.graphsError || this.counts[graph]?.error);
+  }
+
+  /** A read failed: it is shown, and a pending question is not left to be confirmed. */
+  failed(message) {
+    this.graphsError = message;
+    this.confirm = null;
+  }
+
   /** One pass of reading. A pass asked for while one runs is done after it. */
   async tick() {
     if (this.busy) {
@@ -148,7 +177,10 @@ export class Panel {
     try {
       do {
         this.again = false;
+        const from = this.host.now();
         await this.read();
+        const to = this.host.now();
+        this.nextAt = to + Math.min(to - from, MAX_WAIT_MS);
       } while (this.again);
     } finally {
       this.busy = false;
@@ -176,7 +208,7 @@ export class Panel {
       const r = await this.graphwatch(m.graphsArgs(flags));
       if (gen !== this.gen) return;
       if (r.code !== 0) {
-        this.graphsError = m.said(r);
+        this.failed(m.said(r));
         return;
       }
       this.graphs = m.parseGraphs(r.stdout);
@@ -192,16 +224,17 @@ export class Panel {
       if (!this.chosen && !this.counts[this.selected]?.items?.length) this.selected = m.sortGraphs(this.graphs, this.counts)[0]?.id ?? "";
       if (this.selected) await this.readNodes(this.selected, flags, gen);
     } catch (e) {
-      if (gen === this.gen) this.graphsError = String(e?.message ?? e);
+      if (gen === this.gen) this.failed(String(e?.message ?? e));
     }
   }
 
   /** The graph tab's read: the drawing and its needs-you list in one. */
   async readSnapshot(graph, flags, gen) {
+    const stamp = this.stamp;
     const r = await this.graphwatch(m.snapshotArgs(graph, flags));
-    if (gen !== this.gen) return;
+    if (gen !== this.gen || stamp !== this.stamp) return;
     if (r.code !== 0) {
-      this.graphsError = noSnapshot(r) ? NO_SNAPSHOT : m.said(r);
+      this.failed(noSnapshot(r) ? NO_SNAPSHOT : m.said(r));
       return;
     }
     let held = snapshots.get(this);
@@ -214,12 +247,14 @@ export class Panel {
   setItems(graph, next) {
     this.counts[graph] = next;
     // A question that is gone takes its pending confirm with it.
-    if (this.confirm?.graph === graph && next.items && !next.items.some((i) => i.id === this.confirm.item)) this.confirm = null;
+    const c = this.confirm;
+    if (c?.graph === graph && (next.error || (next.items && !next.items.some((i) => i.id === c.item)))) this.confirm = null;
     this.changed();
   }
 
   async readInbox(graph, flags, gen) {
     const at = this.host.now();
+    const stamp = this.stamp;
     let next;
     try {
       const r = await this.graphwatch(m.inboxArgs(graph, flags));
@@ -227,7 +262,7 @@ export class Panel {
     } catch (e) {
       next = { ...this.counts[graph], at, error: String(e?.message ?? e) };
     }
-    if (gen !== this.gen) return;
+    if (gen !== this.gen || stamp !== this.stamp) return;
     this.setItems(graph, next);
   }
 
@@ -272,6 +307,7 @@ export class Panel {
     try {
       const to = this.target();
       if (to.error) throw new Error(to.error);
+      if (this.stale(this.selected)) throw new Error(STALE);
       const plan = m.answerPlan(this.selected, item, button, values);
       const graph = this.graphs.find((g) => g.id === this.selected);
       const where = `Plan “${graph ? m.planName(graph, this.graphs) : this.selected}” on ${to.name}.`;
@@ -292,7 +328,7 @@ export class Panel {
 
   async answer() {
     const c = this.confirm;
-    if (!c || this.answering || c.gen !== this.gen || this.host.now() - c.at < CONFIRM_MS) return;
+    if (!c || this.answering || c.gen !== this.gen || this.stale(c.graph) || this.host.now() - c.at < CONFIRM_MS) return;
     this.answering = true;
     this.changed();
     try {
@@ -301,10 +337,15 @@ export class Panel {
       if (this.confirm === c && c.gen === this.gen) {
         const to = this.target();
         if (to.error || to.key !== c.target) throw new Error(to.error ? `${MOVED} ${to.error}` : MOVED);
-        const r = await this.graphwatch([...c.args, ...to.flags]);
+        this.stamp++;
+        const r = await this.graphwatch([...c.args, ...to.flags]).finally(() => this.stamp++);
         if (c.gen === this.gen) {
-          if (r.code === 0) this.message = r.stdout.trim().split("\n").slice(0, 3).join("\n");
-          else this.errors[c.item] = m.said(r);
+          if (r.code === 0) {
+            this.message = r.stdout.trim().split("\n").slice(0, 3).join("\n");
+            // Gone at once: the next read may be a long one, and it must not be answered again.
+            const held = this.counts[c.graph];
+            if (held?.items) this.counts[c.graph] = { ...held, items: held.items.filter((i) => i.id !== c.item) };
+          } else this.errors[c.item] = m.said(r);
         }
       }
     } catch (e) {
@@ -320,14 +361,17 @@ export class Panel {
    * The command that opens the selected graph drawn natively, or { error }.
    * graphwatch is asked first, so that one which cannot draw it opens no tab.
    */
-  async draw(spaces) {
+  async draw(spaces, panes = []) {
     const graph = this.graphs.find((g) => g.id === this.selected);
     if (!graph || !this.tools?.graphwatch) return null;
     const [gen, endpoint] = [this.gen, this.endpoint()];
     const r = await this.graphwatch(["help", "snapshot"]);
     if (gen !== this.gen || graph.id !== this.selected) return null;
     if (noSnapshot(r)) return { error: NO_SNAPSHOT };
-    const plan = m.graphPlan({ endpoint, graph: graph.id, name: m.planName(graph, this.graphs) }, spaces);
+    const name = m.planName(graph, this.graphs);
+    const tab = this.host.openTabs?.()[m.tabKey({ endpoint: endpoint.id, base: endpoint.base, keyFile: endpoint.keyFile, graph: graph.id })];
+    if (m.isGraphTab(tab, name, spaces, panes)) return { name: "tab.select", args: { id: tab } };
+    const plan = m.graphPlan({ endpoint, graph: graph.id, name }, spaces);
     return plan ?? { error: NO_SPACE };
   }
 

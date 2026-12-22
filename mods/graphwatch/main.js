@@ -10,7 +10,7 @@ import {
   exec, hc, readTextFile, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
-import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown, ownTab, looseItems } from "./model.js";
+import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { itemsFor } from "./graph-layout.js";
 import { sample, sampleGraph } from "./sample.js";
@@ -18,6 +18,7 @@ import { sample, sampleGraph } from "./sample.js";
 const SAVED = "graphwatch.endpoints";
 const LAST = "graphwatch.endpoint";
 const CLOSED = "graphwatch.closed";
+const TABS = "graphwatch.tabs"; // the graph tab of each endpoint and graph
 const RETRY_MS = 250;
 
 export default class GraphWatch extends View {
@@ -52,6 +53,7 @@ export default class GraphWatch extends View {
       save: (list) => setShared(SAVED, list),
       closed: () => shared(CLOSED) ?? {},
       saveClosed: (map) => setShared(CLOSED, map),
+      openTabs: () => shared(TABS) ?? {},
     };
     this.timers = [];
     const given = props();
@@ -93,10 +95,11 @@ export default class GraphWatch extends View {
     // Looked for again if this copy's pane was moved to another tab.
     if (!this.tab || !where.panes.some((p) => p.mod === "graphwatch" && p.tab === this.tab)) this.tab = ownTab(where);
     const visible = shown({ ...where, tab: this.tab });
-    if (visible && now - this.last >= POLL_MS) {
+    this.claimTab(where);
+    if (visible && now - this.last >= POLL_MS && this.panel.due()) {
       this.last = now;
       cx.spawn(async (cx) => {
-        await this.panel.tick();
+        await this.panel.poll();
         this.flush(cx);
       });
     }
@@ -106,6 +109,14 @@ export default class GraphWatch extends View {
       this.redraw = true;
     }
     this.flush(cx);
+  }
+
+  /** A graph tab says which tab it is in, so that Open can go back to it. */
+  claimTab({ panes, spaces }) {
+    if (!this.pinned || !this.tab || !isGraphTab(this.tab, this.pinned.name, spaces, panes)) return;
+    const key = tabKey(this.pinned);
+    const tabs = shared(TABS) ?? {};
+    if (tabs[key] !== this.tab) setShared(TABS, { ...tabs, [key]: this.tab });
   }
 
   flush(cx) {
@@ -150,7 +161,7 @@ export default class GraphWatch extends View {
 
   /** Open: the plan drawn natively in a tab. Terminal view: graphwatch's own. */
   open() {
-    return this.launch(() => this.panel.draw(spaces()));
+    return this.launch(() => this.panel.draw(spaces(), panes()));
   }
 
   terminal() {
@@ -305,6 +316,7 @@ export default class GraphWatch extends View {
       .child(div().w_full().child(view.title));
     if (view.detail) card.child(div().w_full().text_color(t.muted).child(view.detail));
     if (view.none) card.child(div().w_full().text_color(t.dim).child(view.none));
+    else if (p.stale(p.selected)) card.child(div().w_full().text_color(t.dim).child("Not answerable until it is read again."));
     else if (asking) {
       // At the far side from the button just pressed, so a second click lands on nothing.
       card.child(div().w_full().font_semibold().child(p.confirm.sentence))
