@@ -86,7 +86,14 @@ and say so in the commit.
    without, in the server's own sentence (copied from a running Lite core and
    from the hosted source, never reworded, and never written without the figure
    it carries), and `attend` and the watch view ask for it after showing the
-   row's current cap and usage. `approve` on `route_undecided` (hosted only)
+   row's current cap and usage. A figure on a `node_over_cap` item must also be
+   above the cap in force for the same figure (`notRaisedSentence`, from the
+   row's `over_cap` caps and usage, read tolerantly): both servers take any
+   positive cap, and a cap that is not raised clears the item only for the next
+   heartbeat to mark the step over again. Only a figure the row can be held
+   against is refused; one it carries no cap for, or a shape not understood, is
+   sent and the server answers. The watch view refuses at the text step and
+   again at `y` (through `resolve`, from a fresh read). `approve` on `route_undecided` (hosted only)
    asks for the profile. A flag that does not belong to the action is a usage
    error.
    **Ids in tables are usable ids** (`ids.go`): the shortest prefix that is
@@ -98,6 +105,12 @@ and say so in the commit.
    an ambiguous prefix lists the candidates whole and sends nothing). Any new
    table that prints an id the person is meant to paste goes through
    `tableIDs`.
+   **A decision says what it released, not what is ready** (`runDecide`): the
+   server's answer is the frontier after it, every step that can be claimed now.
+   `decide` reads the frontier once before the decision (not under `--json`,
+   which prints the server's answer as it came) and prints the difference as
+   `released N:`, `nothing new is ready to claim` when there is none, or, when
+   that read fails, the whole list as `ready to claim now (N):`.
 4. **Watch mode writes only when a person answers: an explicit keystroke and a
    y/N confirm, through the same calls as attend. `--read-only` makes it write
    nothing.** (graphwatch's watch view: `a`, then `y`, through `sendAnswer`.)

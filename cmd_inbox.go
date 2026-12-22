@@ -76,6 +76,9 @@ type inboxEntry struct {
 	// used against it, in one line, so a person sees it before raising it.
 	Cap string `json:"cap,omitempty"`
 	Age string `json:"age"`
+	// over is an over-cap row's block as read, kept so the answer flow can
+	// tell a cap that is not raised before it asks to confirm. Never marshalled.
+	over *apiOverCap
 }
 
 // verdictDetail summarises the vote tally and the weakest criterion when the
@@ -262,7 +265,7 @@ func reviewEntry(it apiReviewItem, keys map[string]string) inboxEntry {
 		}
 	}
 	return inboxEntry{Type: "review", Kind: "review", ID: it.ID, Item: it.Kind, Node: key, Title: it.Title, Detail: detail,
-		Actions: actionsFor(it), Cap: capSummary(it), Age: age(it.CreatedAt)}
+		Actions: actionsFor(it), Cap: capSummary(it), Age: age(it.CreatedAt), over: it.OverCap}
 }
 
 func overCapReason(it apiReviewItem) string {
@@ -613,9 +616,14 @@ func runResolve(ctx context.Context, env *cliEnv, args []string) int {
 			return exitUsage
 		}
 		// A continue the server would refuse for want of a raised limit is
-		// refused here, in the server's own sentence, before anything is sent.
+		// refused here before anything is sent: in the server's own sentence
+		// when the figure is missing, in ours (which says what to go above)
+		// when it is given but does not raise the cap in force.
 		if msg := continueRefusal(*found, rs); msg != "" {
-			fmt.Fprintf(env.errOut, "graphwatch: %s\n  %s\n", msg, raiseUsage(found.Kind))
+			fmt.Fprintf(env.errOut, "graphwatch: %s\n", msg)
+			if rs.empty() {
+				fmt.Fprintf(env.errOut, "  %s\n", raiseUsage(found.Kind))
+			}
 			return exitUsage
 		}
 	}

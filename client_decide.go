@@ -14,7 +14,9 @@ type decideRequest struct {
 	FollowUps []string `json:"follow_ups,omitempty"`
 }
 
-// apiFrontierNode is one node a decision released.
+// apiFrontierNode is one node of the frontier the decide answer lists: every
+// step that can be claimed once the decision is recorded, not only those the
+// decision released (releasedBy tells them apart).
 type apiFrontierNode struct {
 	NodeID string `json:"node_id"`
 	Key    string `json:"key"`

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -176,15 +177,19 @@ func raiseUsage(kind string) string {
 	return "pass --max-turns <n> and/or --max-usd <usd>, or split to stop the step"
 }
 
-// continueRefusal is why continue on it cannot be sent as it stands, in the
-// server's own sentence, or "" when it can (or when the server is the one to
-// say, as for a kind graphwatch does not know).
+// continueRefusal is why continue on it cannot be sent as it stands, or ""
+// when it can (or when the server is the one to say, as for a kind graphwatch
+// does not know). A missing figure is the server's own sentence; a figure that
+// does not raise the cap in force is ours (notRaisedSentence), because both
+// servers take any positive cap and the step would go over again at its next
+// heartbeat.
 func continueRefusal(it apiReviewItem, r raise) string {
 	switch it.Kind {
 	case kindOverCap:
 		if r.MaxTurns == nil && r.MaxUSD == nil {
 			return needCapSentence
 		}
+		return notRaisedSentence(it.OverCap, r)
 	case kindOverBudget:
 		// Only with the figure the sentence carries: never a sentence of ours
 		// in the server's place.
@@ -193,6 +198,64 @@ func continueRefusal(it apiReviewItem, r raise) string {
 		}
 	}
 	return ""
+}
+
+// notRaisedSentence is why the figures a person gave do not raise the caps in
+// force on an over-cap row: each figure is held against the cap in force for
+// the same figure (max_turns against max_turns, max_usd against max_usd), and
+// one that is not above it is named with the cap and what the run used, so the
+// person sees what to go above. It is "" when every figure given is above its
+// cap, and also whenever the row does not say enough to tell: no over_cap
+// block, a cap the row leaves out (an older server), or a caps block that is
+// not numbers. The server then answers, as it always did. Both servers take
+// any positive cap, so without this a cap that is not raised is accepted, the
+// item clears, and the next heartbeat marks the step over its cap again.
+func notRaisedSentence(oc *apiOverCap, r raise) string {
+	if oc == nil {
+		return ""
+	}
+	var clauses, floors []string
+	check := func(name string, given float64, capKey, usedKey string, said, bare func(float64) string) {
+		inForce, ok := number(oc.Caps, capKey)
+		if !ok || given > inForce {
+			return
+		}
+		clause := name + " " + formatFloat(given) + " is not above the cap in force (" + formatFloat(inForce) + ")"
+		// What to go above is the larger of the cap and the run's usage: a cap
+		// that only equals what was used is over again at the next turn.
+		floor := inForce
+		if used, ok := number(oc.Usage, usedKey); ok {
+			clause += "; the run used " + said(used)
+			floor = math.Max(floor, used)
+		}
+		clauses = append(clauses, clause)
+		floors = append(floors, bare(floor))
+	}
+	if r.MaxTurns != nil {
+		check("max_turns", float64(*r.MaxTurns), "max_turns", "turns",
+			func(v float64) string { return formatFloat(v) + " turns" }, formatFloat)
+	}
+	if r.MaxUSD != nil {
+		check("max_usd", *r.MaxUSD, "max_usd", "cost_usd", money, money)
+	}
+	if len(clauses) == 0 {
+		return ""
+	}
+	if len(clauses) == 1 {
+		return clauses[0] + ". Give a cap above " + floors[0] + ", or split to stop the step."
+	}
+	return strings.Join(clauses, ". ") + ". Give caps above " + strings.Join(floors, " and ") + ", or split to stop the step."
+}
+
+// money is a dollar amount as a person reads it: cents at least, and more
+// places only when the figure has them (a cap to go above must not be rounded
+// down below what was spent).
+func money(v float64) string {
+	s := formatFloat(v)
+	if i := strings.IndexByte(s, '.'); i < 0 || len(s)-i-1 < 2 {
+		s = fmt.Sprintf("%.2f", v)
+	}
+	return "$" + s
 }
 
 // apiOverCap is a node_over_cap row's over_cap block (both servers): the
@@ -221,7 +284,8 @@ func number(raw json.RawMessage, field string) (float64, bool) {
 		return 0, false
 	}
 	var f float64
-	if v, ok := m[field]; !ok || json.Unmarshal(v, &f) != nil {
+	// A null is "no figure", not a figure of 0 (Unmarshal accepts it silently).
+	if v, ok := m[field]; !ok || string(bytes.TrimSpace(v)) == "null" || json.Unmarshal(v, &f) != nil {
 		return 0, false
 	}
 	return f, true
