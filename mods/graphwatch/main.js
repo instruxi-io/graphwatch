@@ -11,7 +11,7 @@ import {
 } from "herdr";
 import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
-import { POLL_MS, itemView, stepCounts, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
+import { POLL_MS, itemView, stepCounts, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
 import { itemsFor } from "./graph-layout.js";
@@ -149,8 +149,9 @@ export default class GraphWatch extends View {
     }
     this.takeFocus();
     if (this.awaiting && !this.opening) this.openAwaited(where.spaces, now);
-    if (visible && now - this.last >= POLL_MS && this.panel.due()) {
+    if (mayRead(visible, this.hasRead) && now - this.last >= POLL_MS && this.panel.due()) {
       this.last = now;
+      this.hasRead = true;
       cx.spawn(async (cx) => {
         await this.panel.poll();
         this.flush(cx);
@@ -393,7 +394,7 @@ export default class GraphWatch extends View {
   renderImport(t) {
     const p = this.panel;
     return [
-      this.note("Files a plan document (JSON: name, and nodes with key, type, title, requires) at the top level. Nothing is run.", t.muted),
+      this.note("Files a plan document (JSON: name, slug, and nodes with key, type, title, requires) at the top level. Nothing is run.", t.muted),
       this.field("plan", t),
       h_flex().w_full().flex_none().justify_end().gap(8)
         .child(this.button("choose", "Choose file…", t, () => this.choose()))

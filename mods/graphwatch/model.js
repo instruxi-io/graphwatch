@@ -387,6 +387,12 @@ export function shown({ window, overlay, panes, spaces, tab: own }) {
   return mine.some((p) => p.tab === tab);
 }
 
+/**
+ * A copy's first read happens however hidden it is: a covered or minimised
+ * window reports itself unseen, and would otherwise show nothing at all.
+ */
+export const mayRead = (visible, hasRead) => visible || !hasRead;
+
 export const rowKey = (row) => (row.kind === "folder" ? `f:${row.path}` : `g:${row.graph.id}`);
 
 /** What an arrow or Enter does in the tree of `directory`: where the cursor goes, and what to do there.
