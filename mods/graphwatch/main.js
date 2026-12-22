@@ -8,11 +8,12 @@ import {
   exec, hc, readTextFile, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
-import { POLL_MS, itemView, stepCounts, sortGraphs, graphLabel, totals, shown } from "./model.js";
+import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown } from "./model.js";
 import { sample } from "./sample.js";
 
 const SAVED = "graphwatch.endpoints";
 const LAST = "graphwatch.endpoint";
+const CLOSED = "graphwatch.closed";
 const RETRY_MS = 250;
 
 export default class GraphWatch extends View {
@@ -22,6 +23,7 @@ export default class GraphWatch extends View {
     this.addError = "";
     this.openError = "";
     this.redraw = false;
+    this.filter = "";
     const host = {
       exec: (cmd, args, opts) => exec(cmd, args, opts),
       hc: (args) => hc(args),
@@ -43,6 +45,8 @@ export default class GraphWatch extends View {
       now: () => Date.now(),
       saved: () => shared(SAVED) ?? [],
       save: (list) => setShared(SAVED, list),
+      closed: () => shared(CLOSED) ?? {},
+      saveClosed: (map) => setShared(CLOSED, map),
     };
     this.timers = [];
     this.panel = new Panel(host, () => { this.redraw = true; }, shared(LAST) ?? "lite");
@@ -70,6 +74,11 @@ export default class GraphWatch extends View {
         this.flush(cx);
       });
     }
+    // A field's typing does not redraw the list by itself.
+    if (this.value("filter") !== this.filter) {
+      this.filter = this.value("filter");
+      this.redraw = true;
+    }
     this.flush(cx);
   }
 
@@ -91,7 +100,7 @@ export default class GraphWatch extends View {
   }
 
   makeInputs() {
-    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"]]) {
+    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"]]) {
       this.input(key, label);
     }
     for (const item of this.panel.counts[this.panel.selected]?.items ?? []) {
@@ -201,20 +210,42 @@ export default class GraphWatch extends View {
     return out;
   }
 
+  /** The graphs as the Lite app's explorer shows them: folders that open and close, graphs inside. */
   renderGraphs(t) {
     const p = this.panel;
-    const rows = sortGraphs(p.graphs, p.counts).map((g) => {
+    if (p.loaded && p.graphs.length === 0) return [this.note("No graphs on this endpoint.", t.dim)];
+    if (!p.graphs.length) return [];
+    const needing = (n) => (n > 0 ? `${n} need${n === 1 ? "s" : ""} you` : "");
+    const row = (id, depth) => h_flex().id(id).w_full().flex_none().h(26).pr(8).pl(8 + 12 * depth).gap(6).items_center()
+      .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover));
+    const name = (text) => div().flex_1().min_w(0).truncate().child(text);
+    const rows = directory(p.graphs, p.counts, p.closedFolders(), this.filter).map((r) => {
+      if (r.kind === "folder") {
+        return row(`f-${r.path}`, r.depth)
+          .on_click((_e, cx) => this.act(cx, () => p.toggle(r.path)))
+          .child(div().w(10).flex_none().text_color(t.muted).child(r.open ? "▾" : "▸"))
+          .child(name(r.name).font_semibold())
+          .child(div().flex_none().text_color(t.blocked).child(`${needing(r.needs)}${r.partial ? " …" : ""}`))
+          .child(div().flex_none().text_color(t.dim).child(String(r.count)));
+      }
+      const g = r.graph;
       const c = p.counts[g.id];
       const n = c?.items?.length;
-      const mark = c?.error ? "?" : n === undefined ? "…" : n > 0 ? `${n} need${n === 1 ? "s" : ""} you` : "";
-      return h_flex().id(`g-${g.id}`).w_full().flex_none().px(8).h(26).gap(8).items_center().rounded(6).cursor_pointer()
-        .when(g.id === p.selected, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      const mark = c?.error ? "?" : n === undefined ? "…" : needing(n);
+      return row(`g-${g.id}`, r.depth)
+        .when(g.id === p.selected, (el) => el.bg(t.selected))
         .on_click((_e, cx) => this.act(cx, () => p.select(g.id)))
-        .child(div().flex_1().min_w(0).truncate().child(graphLabel(g, p.graphs)))
+        .child(div().w(10).flex_none())
+        .child(name(graphLabel(g, p.graphs)))
+        .when(Boolean(r.where), (el) => el.child(div().flex_none().text_color(t.dim).child(r.where)))
         .child(div().flex_none().text_color(n > 0 ? t.blocked : t.dim).child(mark));
     });
-    if (p.loaded && rows.length === 0) return [this.note("No graphs on this endpoint.", t.dim)];
-    return rows.length ? [v_flex().id("graphs").w_full().flex_none().max_h(170).overflow_y_scroll().children(rows)] : [];
+    return [
+      this.field("filter", t),
+      rows.length
+        ? v_flex().id("graphs").w_full().flex_none().max_h(240).overflow_y_scroll().children(rows)
+        : this.note(`No graph matches "${this.filter.trim()}".`, t.dim),
+    ];
   }
 
   renderItem(item, t) {
@@ -254,7 +285,7 @@ export default class GraphWatch extends View {
     const c = p.counts[graph.id];
     const out = [
       h_flex().w_full().flex_none().gap(8).items_center().pt(6).border_t(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(graphLabel(graph, p.graphs)))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(planName(graph, p.graphs)))
         .child(this.button("open", "Open", t, () => this.open())),
       h_flex().w_full().flex_none().flex_wrap().gap(10).children(
         stepCounts(p.nodes[graph.id], c?.items).map((s) => h_flex().gap(4)

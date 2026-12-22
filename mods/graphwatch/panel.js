@@ -2,7 +2,7 @@
 // The window is handed in as `host`, so this runs under `node --test` too.
 //
 // host: exec(cmd, args, opts), hc(args), readTextFile(path), health(port),
-//       sleep(ms), now(), saved(), save(list)
+//       sleep(ms), now(), saved(), save(list), closed(), saveClosed(map)
 
 import * as m from "./model.js";
 import { locate, probeLite, startLite } from "./lite.js";
@@ -91,6 +91,18 @@ export class Panel {
     return this.tick();
   }
 
+  /** The folders closed in this endpoint's tree; all are open until closed. */
+  closedFolders() {
+    return new Set(this.host.closed()?.[this.endpoint().id] ?? []);
+  }
+
+  toggle(path) {
+    const closed = this.closedFolders();
+    if (!closed.delete(path)) closed.add(path);
+    this.host.saveClosed({ ...this.host.closed(), [this.endpoint().id]: [...closed] });
+    this.changed();
+  }
+
   async graphwatch(args) {
     return this.host.exec(this.tools.graphwatch, args, { timeout: 30000 });
   }
@@ -142,7 +154,7 @@ export class Panel {
         this.selected = "";
         this.chosen = false;
       }
-      await Promise.all(m.dueGraphs(this.graphs, this.counts, this.selected).map((id) => this.readInbox(id, flags, gen)));
+      await Promise.all(m.dueGraphs(this.graphs, this.counts, this.selected, m.PER_PASS, m.FIRST_PASS).map((id) => this.readInbox(id, flags, gen)));
       if (gen !== this.gen) return;
       // A plan with something to answer is not switched away from, clicked or not.
       if (!this.chosen && !this.counts[this.selected]?.items?.length) this.selected = m.sortGraphs(this.graphs, this.counts)[0]?.id ?? "";
@@ -211,7 +223,7 @@ export class Panel {
       if (to.error) throw new Error(to.error);
       const plan = m.answerPlan(this.selected, item, button, values);
       const graph = this.graphs.find((g) => g.id === this.selected);
-      const where = `Plan “${graph ? m.graphLabel(graph, this.graphs) : this.selected}” on ${to.name}.`;
+      const where = `Plan “${graph ? m.planName(graph, this.graphs) : this.selected}” on ${to.name}.`;
       this.confirm = {
         args: plan.args, sentence: `${where} ${plan.sentence}`,
         item: item.id, graph: this.selected, gen: this.gen, target: to.key, at: this.host.now(),

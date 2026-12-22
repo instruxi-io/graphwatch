@@ -5,6 +5,8 @@
 export const POLL_MS = 3000;
 /** Graphs whose needs-you list is re-read on one pass, beside the selected one. */
 export const PER_PASS = 4;
+/** More for lists never read, so folder totals are whole soon after opening. */
+export const FIRST_PASS = 12;
 
 export const BUILTIN_ENDPOINTS = [
   { id: "lite", name: "Lite (this computer)", kind: "lite", base: "", keyFile: "" },
@@ -223,9 +225,11 @@ export function stepCounts(nodes, items) {
 }
 
 /** The graphs to read the needs-you list of now: the selected one, then the ones read longest ago. */
-export function dueGraphs(graphs, counts, selected, perPass = PER_PASS) {
+export function dueGraphs(graphs, counts, selected, perPass = PER_PASS, first = perPass) {
   const at = (g) => counts[g.id]?.at ?? 0;
-  const rest = graphs.filter((g) => g.id !== selected).sort((a, b) => at(a) - at(b)).slice(0, perPass);
+  const others = graphs.filter((g) => g.id !== selected);
+  const unread = others.filter((g) => !counts[g.id]).length;
+  const rest = others.sort((a, b) => at(a) - at(b)).slice(0, Math.max(perPass, Math.min(unread, first)));
   return [...graphs.filter((g) => g.id === selected), ...rest].map((g) => g.id);
 }
 
@@ -235,9 +239,60 @@ export function sortGraphs(graphs, counts) {
   return [...graphs].sort((a, b) => n(b) - n(a) || String(a.name).localeCompare(String(b.name)));
 }
 
-/** A graph's line in the list: its name, with the slug when another graph shares the name. */
+/** A folder path as the Lite app reads it: trimmed segments, no empty ones. */
+export const cleanFolder = (path) => String(path ?? "").split("/").map((p) => p.trim()).filter(Boolean).join("/");
+
+const byName = (a, b) => a.toLowerCase().localeCompare(b.toLowerCase());
+
+/** A graph's line in its folder: its name, with the slug when a neighbour shares the name. */
 export const graphLabel = (graph, graphs) =>
-  graph.slug && graphs.some((g) => g.id !== graph.id && g.name === graph.name) ? `${graph.name} (${graph.slug})` : graph.name;
+  graph.slug && graphs.some((g) => g.id !== graph.id && g.name === graph.name && (g.folder ?? "") === (graph.folder ?? ""))
+    ? `${graph.name} (${graph.slug})`
+    : graph.name;
+
+/** The graph's label with its folder, for where the tree is not there to say it. */
+export const planName = (graph, graphs) => `${graph.folder ? `${graph.folder}/` : ""}${graphLabel(graph, graphs)}`;
+
+/**
+ * The explorer's rows, top to bottom: each folder, its folders, then its graphs,
+ * by name. A folder is open unless its path is in `closed`; its `needs` is the
+ * needs-you total of everything under it, `partial` while some of that is not
+ * read. A filter lists the graphs whose name holds it, with their folder.
+ * Folders with no graph are a Lite-only setting and are not shown.
+ */
+export function directory(graphs, counts, closed, filter = "") {
+  const sorted = [...graphs].sort((a, b) => byName(a.name, b.name));
+  const needle = filter.trim().toLowerCase();
+  if (needle) {
+    return sorted.filter((g) => g.name.toLowerCase().includes(needle))
+      .map((graph) => ({ kind: "graph", graph, depth: 0, where: graph.folder }));
+  }
+  const root = { folders: new Map(), graphs: [] };
+  for (const graph of sorted) {
+    let at = root;
+    let path = "";
+    for (const name of graph.folder ? graph.folder.split("/") : []) {
+      path = path ? `${path}/${name}` : name;
+      if (!at.folders.has(name)) at.folders.set(name, { name, path, folders: new Map(), graphs: [] });
+      at = at.folders.get(name);
+    }
+    at.graphs.push(graph);
+  }
+  const under = (folder) => [...folder.graphs, ...[...folder.folders.values()].flatMap(under)];
+  const rows = [];
+  const walk = (folder, depth) => {
+    for (const child of [...folder.folders.values()].sort((a, b) => byName(a.name, b.name))) {
+      const all = under(child);
+      const { needs, read } = totals(all, counts);
+      const open = !closed.has(child.path);
+      rows.push({ kind: "folder", path: child.path, name: child.name, depth, open, count: all.length, needs, partial: read < all.length });
+      if (open) walk(child, depth + 1);
+    }
+    for (const graph of folder.graphs) rows.push({ kind: "graph", graph, depth });
+  };
+  walk(root, 0);
+  return rows;
+}
 
 export function totals(graphs, counts) {
   const read = graphs.filter((g) => counts[g.id]?.items);
@@ -245,7 +300,9 @@ export function totals(graphs, counts) {
 }
 
 export const parseGraphs = (stdout) =>
-  (JSON.parse(stdout) ?? []).filter((g) => !g.archived_at).map((g) => ({ id: g.id, slug: g.slug ?? "", name: g.name || g.slug || g.id }));
+  (JSON.parse(stdout) ?? []).filter((g) => !g.archived_at).map((g) => ({
+    id: g.id, slug: g.slug ?? "", name: g.name || g.slug || g.id, folder: cleanFolder(g.data?.folder),
+  }));
 
 /**
  * The command that opens argv in a terminal on this computer. The argv holds

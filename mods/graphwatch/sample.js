@@ -3,7 +3,7 @@
 export function sample(panel) {
   panel.tools = { graphwatch: "graphwatch", gwlite: "gwlite", liteHome: "/sample", userHome: "/sample" };
   panel.lite = { running: true, port: 7717, reason: "" };
-  panel.graphs = [{ id: "g1", slug: "sample", name: "Sample plan" }, { id: "g2", slug: "other", name: "Other plan" }];
+  panel.graphs = [{ id: "g1", slug: "sample", name: "Sample plan", folder: "Clients/Acme" }, { id: "g2", slug: "other", name: "Other plan", folder: "" }];
   panel.loaded = true;
   panel.selected = "g1";
   panel.nodes = {

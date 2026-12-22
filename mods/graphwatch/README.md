@@ -23,8 +23,12 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
 
 ## What it does
 
-- Lists the graphs of an endpoint, those that need you first, and for the chosen
-  one its step counts and its needs-you list. The count is the length of
+- Shows an endpoint's graphs in their folders, as the Graph Watch Lite app's
+  explorer does: a graph's folder is its `data.folder`. Folders open and close
+  (closed ones are remembered), carry the needs-you total of what is under them
+  (`…` while some of it is not read yet) and their number of graphs. **Filter
+  graphs** matches names. Read only; a folder with no graph in it is not shown.
+- For the chosen graph its step counts and its needs-you list. The count is the length of
   `graphwatch inbox`, and a step is classed as graphwatch's own views class it,
   except that a step over its cap is counted by its status, not as over cap.
 - Answers an item with the words that item offers. Every answer asks you to
@@ -33,9 +37,9 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
   no options takes a typed decision; unless the gate names which answers
   proceed, any answer lets the work go on.
 - **Open** starts `graphwatch --graph <id>` in a terminal on this computer.
-- It reads only while it can be seen, and only the needs-you lists of a few
-  graphs per pass: with many graphs, the counts of the others are some seconds
-  to a minute old.
+- It reads only while it can be seen, and only some needs-you lists per pass:
+  12 at a time until all have been read once (about half a minute for 100
+  graphs), then 4, so with many graphs a count can be over a minute old.
 
 ![Confirming an answer](../pictures/confirm.png)
 

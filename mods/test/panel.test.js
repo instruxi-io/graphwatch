@@ -21,6 +21,7 @@ function machine(over = {}) {
     answer: ok('ship decided "ship"'),
     hc: [],
     saved: [],
+    closed: {},
     clock: 0,
     ...over,
   };
@@ -51,6 +52,8 @@ function machine(over = {}) {
     now: () => world.clock,
     saved: () => world.saved,
     save: (list) => (world.saved = list),
+    closed: () => world.closed,
+    saveClosed: (map) => (world.closed = map),
   };
   const panel = new Panel(host);
   /** A person reads the question before pressing Confirm. */
@@ -258,6 +261,16 @@ test("a plan with nothing waiting still gives way to one that waits", async () =
   world.items.g2 = [{ type: "gate", id: "n1", node: "ship", options: ["ship"] }];
   await panel.tick();
   assert.equal(panel.selected, "g2");
+});
+
+test("closed folders are remembered for each endpoint", async () => {
+  const made = machine();
+  made.panel.toggle("Clients");
+  assert.ok(made.panel.closedFolders().has("Clients"));
+  assert.ok(new Panel(made.host).closedFolders().has("Clients"), "a later panel has it too");
+  assert.equal(new Panel(made.host, () => {}, "hosted").closedFolders().size, 0);
+  made.panel.toggle("Clients");
+  assert.equal(made.panel.closedFolders().size, 0);
 });
 
 // The two shell probes run for real.

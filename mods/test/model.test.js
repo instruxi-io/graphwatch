@@ -108,7 +108,7 @@ test("lists: waiting graphs first, the selected and the stalest read next", () =
   assert.deepEqual(m.dueGraphs(graphs, counts, "b", 3), ["b", "a", "d", "e"]);
   assert.deepEqual(m.totals(graphs, counts), { needs: 1, read: 2, of: 7 });
   assert.equal(m.graphLabel({ id: "1", name: "n", slug: "s" }, [{ id: "1", name: "n" }, { id: "2", name: "n" }]), "n (s)");
-  assert.deepEqual(m.parseGraphs('[{"id":"1","slug":"s"},{"id":"2","archived_at":"x"}]'), [{ id: "1", slug: "s", name: "s" }]);
+  assert.deepEqual(m.parseGraphs('[{"id":"1","slug":"s"},{"id":"2","archived_at":"x"}]'), [{ id: "1", slug: "s", name: "s", folder: "" }]);
 });
 
 test("a terminal with local paths never opens on another machine", () => {
@@ -153,4 +153,64 @@ test("a key file is not sent over plain http to another machine", () => {
   for (const base of ["http://127.0.0.1:1", "http://localhost/api", "http://[::1]:2", "https://gw.example.com"]) {
     assert.equal(m.endpointError({ name: "a", base, keyFile: "/k" }), "", base);
   }
+});
+
+const inFolders = m.parseGraphs(JSON.stringify([
+  { id: "1", slug: "r", name: "release", data: { folder: "Clients/Acme" } },
+  { id: "2", slug: "a", name: "Audit", data: { folder: " Clients / Acme/ " } },
+  { id: "3", slug: "b", name: "Billing", data: { folder: "Clients" } },
+  { id: "4", slug: "z", name: "Zeta", data: {} },
+  { id: "5", slug: "o", name: "ops", data: { folder: "archive" } },
+  { id: "6", slug: "n", name: "Notes" },
+]));
+const tree = (counts = {}, closed = [], filter = "") =>
+  m.directory(inFolders, counts, new Set(closed), filter).map((r) =>
+    r.kind === "folder"
+      ? `${"  ".repeat(r.depth)}${r.open ? "v" : ">"} ${r.name} (${r.count}) ${r.needs}${r.partial ? "+" : ""}`
+      : `${"  ".repeat(r.depth)}${r.graph.name}${r.where ? ` [${r.where}]` : ""}`);
+const waiting = (n) => ({ at: 1, items: Array(n).fill({}) });
+
+test("a graph's folder is data.folder, cleaned; root when there is none", () => {
+  assert.deepEqual(inFolders.map((g) => g.folder), ["Clients/Acme", "Clients/Acme", "Clients", "", "archive", ""]);
+});
+
+test("the directory: folders before graphs, by name whatever the case, open until closed", () => {
+  const counts = { 1: waiting(2), 2: waiting(0), 3: waiting(1), 4: waiting(0), 5: waiting(0), 6: waiting(0) };
+  assert.deepEqual(tree(counts), [
+    "v archive (1) 0",
+    "  ops",
+    "v Clients (3) 3",
+    "  v Acme (2) 2",
+    "    Audit",
+    "    release",
+    "  Billing",
+    "Notes",
+    "Zeta",
+  ]);
+  assert.deepEqual(tree(counts, ["Clients"]), ["v archive (1) 0", "  ops", "> Clients (3) 3", "Notes", "Zeta"]);
+});
+
+test("a folder's total says when some graph under it has not been read", () => {
+  assert.ok(tree({ 1: waiting(2) }).includes("v Clients (3) 2+"));
+});
+
+test("a filter lists the matching graphs with their folder, closed folders too", () => {
+  assert.deepEqual(tree({}, ["Clients"], "  AU "), ["Audit [Clients/Acme]"]);
+  assert.deepEqual(tree({}, [], "nothing"), []);
+});
+
+test("the question names a graph with its folder", () => {
+  assert.equal(m.planName(inFolders[0], inFolders), "Clients/Acme/release");
+  assert.equal(m.planName(inFolders[3], inFolders), "Zeta");
+});
+
+test("graphs never read are read in bigger batches than re-reads", () => {
+  const graphs = Array.from({ length: 100 }, (_, i) => ({ id: `g${i}`, name: `g${i}` }));
+  const counts = {};
+  let passes = 0;
+  while (m.totals(graphs, counts).read < 100) {
+    for (const id of m.dueGraphs(graphs, counts, "g0", 4, 12)) counts[id] = { at: ++passes, items: [] };
+    assert.ok(passes < 200);
+  }
+  assert.equal(m.dueGraphs(graphs, counts, "g0", 4, 12).length, 5);
 });
