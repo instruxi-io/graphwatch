@@ -24,6 +24,12 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
 
 ## What it does
 
+- The panel has two columns: the filter, **+ New** and the folders on the left;
+  the chosen plan on the right, with **Open**, its progress, what needs you, its
+  steps (click one for its description, acceptance, proof and history) and
+  **Run…** pinned at the bottom. Narrow panes show one column at a time, with
+  **← Plans** to go back. The endpoint is a small menu at the top, and a status
+  line appears only when something is wrong.
 - Shows an endpoint's graphs in their folders, as the Graph Watch Lite app's
   explorer does: a graph's folder is its `data.folder`. Folders open and close
   (closed ones are remembered), carry the needs-you total of what is under them
@@ -68,7 +74,7 @@ No key starts a run or answers anything: those take a click and a confirm.
 
 ## New plan
 
-On Lite on this computer, **New plan…** takes the place of the list, with two
+On Lite on this computer, **+ New** takes the right side of the panel, with two
 ways in.
 
 **Describe it** drafts a plan from what you write, with `gwlite plan`: Lite's own
@@ -92,15 +98,17 @@ app) and nothing is run.
 `enforcer dispatch <graph> --workers N --attend --repo-root <folder>`, pointed at
 Lite with `ENFORCER_BASE_URL` and `ENFORCER_API_KEY`. **This starts real model
 workers, which cost money**, run commands and change files under the folder
-(default `~/apps`), and may push branches and open pull requests. It asks first.
+and may push branches and open pull requests. It asks first, and the question is
+where the number of workers and the folder are set. There is no default folder:
+a run is refused until you give an absolute path (or one starting with `~`).
 
 While it runs, the panel shows what `enforcer dispatch status` says, and
 **Stop** runs `enforcer dispatch stop`: no new workers start, and the running
 ones finish their step. `--attend` keeps the dispatcher waiting while something
 needs you.
 
-The same Run, Stop and status are at the top of a plan's graph tab. There is
-none of them while an earlier epoch is shown. A dispatcher already running for
+The same Run, Stop and status are in the header of a plan's graph tab. There is
+none of them while an earlier epoch is shown; **Go to current** returns. A dispatcher already running for
 the plan, started here or in a terminal (by id or slug), is shown with **Stop**,
 also after the tab is reopened, and no second one is started. Only a click starts
 a run; no key does. There is no palette entry for it, as a palette entry cannot
@@ -110,6 +118,16 @@ It needs the dispatcher at 1.15.3 or newer (the newest one installed is used)
 and is offered for **Lite on this computer only**. For another endpoint start
 `enforcer dispatch` yourself. The shell that starts it reads Lite's key file and
 passes the key to the dispatcher; the mod itself never reads it.
+
+## New epoch
+
+**New epoch…** runs the plan again: it shows what `gwlite reset <graph>` would
+change and asks. Confirming runs `gwlite reset <graph> --confirm-epoch N`, so
+every step is unrun again and earlier runs stay as history. **New epoch and run**
+does that and then starts the dispatcher, under one question that states the
+cost. It is offered for Lite on this computer only, is refused while a
+dispatcher runs for the plan (stop it first) or work is running, and never uses
+`--force`. No key starts it.
 
 ## The graph tab
 
@@ -121,10 +139,10 @@ panel work as before.
 
 ![The graph tab](../pictures/graph.png)
 
-**Run…**, **Stop** and the dispatcher's status are above the drawing (see
-[Run](#run)).
-
-The buttons under the plan's name switch the view; the choice is remembered.
+The header's first row is the plan's name, its epoch, **New epoch…** and
+**Run…** or **Stop** with the dispatcher's status (see [Run](#run)). The second
+switches the view (the choice is remembered) and shows the step counts that are
+not zero, and zoom where the view has it.
 
 | View | What it draws |
 | --- | --- |

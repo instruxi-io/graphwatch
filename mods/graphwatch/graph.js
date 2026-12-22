@@ -22,11 +22,12 @@ import {
 import {
   VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
 } from "./graph-views.js";
+import { button, pill, section, stepSections } from "./cards.js";
 
 const dimmed = (node) => node.state === "waiting" || node.state === "not_run";
 const titled = (node) => node.title && node.title !== nodeName(node)
   ? `${nodeName(node)}: ${node.title}` : nodeName(node);
-const SIDE = 280;
+const SIDE = 320;
 // Only what is within NEAR pixels of the view is drawn: a render has 50 ms,
 // whatever the size of the plan. Scrolling past half of that draws again.
 const FOLLOW_MS = 80;
@@ -82,6 +83,9 @@ export class PlanGraph extends View {
     this.onView = props?.onView ?? null;
     this.onDraw = props?.onDraw ?? null;
     this.folds = props?.folds ?? { epoch: 0, all: false, opened: [] };
+    // Run, Stop and New epoch, given by the parent for the header: { note, list: [{ id, label, primary, on }] }.
+    this.actions = props?.actions ?? null;
+    this.info = props?.stepInfo ?? null;
     if (props?.view) this.mode = viewId(props.view);
     const had = this.timeline && this.laid?.list;
     this.timelineError = props?.timelineError ?? "";
@@ -344,41 +348,47 @@ export class PlanGraph extends View {
   header(t, light) {
     const s = this.snapshot;
     const waiting = s.needs_you?.length ?? 0;
-    const counts = headerCounts(s).map((c) =>
-      h_flex().gap(4).items_center()
+    const counts = headerCounts(s).filter((c) => c.count > 0).map((c) =>
+      h_flex().flex_none().gap(4).items_center()
         .child(div().font_family(MARK_FONT).text_color(onTheme(c.color, light)).child(c.mark))
         .child(div().text_color(t.muted).child(`${c.count} ${c.label}`)));
-    const title = h_flex().gap(10).items_center().w_full()
-      .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(s.graph?.title || s.graph?.id || "plan"));
-    const button = (id, label, on, active) => div().id(id).px(7).rounded(4).border(1).cursor_pointer()
+    const small = (id, label, on, active) => div().id(id).h(24).px(9).flex().items_center().flex_none().rounded(6).border(1).cursor_pointer()
       .border_color(active ? t.accent : t.border).text_color(t.foreground)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+    // Row one: which plan, then what can be done with it.
+    const title = h_flex().w_full().flex_wrap().gap(8).items_center()
+      .child(div().flex_1().min_w(180).truncate().text_size(15).font_semibold().child(s.graph?.title || s.graph?.id || "plan"));
     const epochs = s.epochs ?? [];
     if (epochs.length > 1 && this.onDraw) {
-      title.child(button("epoch", `epoch ${s.epoch} ${this.picking ? "▴" : "▾"}`, () => { this.picking = !this.picking; }, s.history));
-    } else if (s.epoch) title.child(div().text_color(t.dim).child(`epoch ${s.epoch}`));
+      title.child(small("epoch", `epoch ${s.epoch} ${this.picking ? "▴" : "▾"}`, () => { this.picking = !this.picking; }, s.history));
+    } else if (s.epoch) title.child(div().flex_none().text_color(t.dim).child(`epoch ${s.epoch}`));
+    if (s.history && this.onDraw) title.child(small("epoch-current", "Go to current", () => this.onDraw({ epoch: 0 }), true));
+    if (this.actions?.note) title.child(div().flex_none().text_color(t.ansi3).font_semibold().child(this.actions.note));
+    for (const a of this.actions?.list ?? []) title.child(button(a.id, a.label, t, a.on, { primary: a.primary }));
+    // Row two: how it is drawn, and what is in it.
+    const views = h_flex().max_w_full().flex_wrap().rounded(8).border(1).border_color(t.border).overflow_hidden()
+      .children(VIEWS.map((v) => div().id(`view-${v.id}`).h(24).px(10).flex().items_center().cursor_pointer()
+        .text_color(v.id === this.mode ? t.foreground : t.muted)
+        .when(v.id === this.mode, (el) => el.bg(t.selected).font_semibold())
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.setView(v.id, cx))
+        .child(v.label)));
+    const right = h_flex().flex_none().gap(8).items_center();
     const groups = s.nodes?.some((n) => n.folded) || this.folds.all || this.folds.opened.length;
     if (groups && this.onDraw) {
-      title.child(button("show-all", this.folds.all ? "Fold finished" : "Show all steps",
+      right.child(small("show-all", this.folds.all ? "Fold finished" : "Show all steps",
         () => this.onDraw({ all: !this.folds.all }), this.folds.all));
     }
-    const step = (id, label, by) => div().id(id).px(7).rounded(4).border(1).border_color(t.border).cursor_pointer()
+    const step = (id, label, by) => div().id(id).h(24).px(9).flex().items_center().rounded(6).border(1).border_color(t.border).cursor_pointer()
       .text_color(zoomed(this.scale, by) === this.scale || zoomed(this.scale, by) < this.floor ? t.dim : t.foreground)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.setZoom(by, cx)).child(label);
-    if (this.mode === "layers" || this.mode === "branch") title.child(h_flex().gap(4).items_center()
+    if (this.mode === "layers" || this.mode === "branch") right.child(h_flex().gap(4).items_center()
       .child(step("zoom-out", "−", -ZOOM.step))
-      .child(div().text_color(t.dim).child(`${Math.round(this.scale * 100)}%`))
+      .child(div().w(38).flex().justify_center().text_color(t.dim).child(`${Math.round(this.scale * 100)}%`))
       .child(step("zoom-in", "+", ZOOM.step)));
-    title.child(div().font_semibold().text_color(waiting ? onTheme("#fabe3c", light) : t.dim)
-      .child(`needs you: ${waiting}`));
-    const views = h_flex().gap(4).flex_wrap().children(VIEWS.map((v) => div().id(`view-${v.id}`)
-      .px(9).py(2).rounded(4).border(1).cursor_pointer()
-      .border_color(v.id === this.mode ? t.accent : t.border)
-      .text_color(v.id === this.mode ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.setView(v.id, cx))
-      .child(v.label)));
-    const head = v_flex().w_full().px(12).py(8).gap(5).border_b(1).border_color(t.border).child(title);
+    const tally = h_flex().flex_1().min_w(200).flex_wrap().gap(12).justify_end().children(counts);
+    if (waiting) tally.child(div().flex_none().font_semibold().text_color(onTheme("#fabe3c", light)).child(`needs you: ${waiting}`));
+    const head = v_flex().w_full().px(12).py(10).gap(8).border_b(1).border_color(t.border).child(title);
     if (this.picking) {
       head.child(v_flex().id("epoch-list").w_full().max_h(150).overflow_y_scroll().gap(1)
         .children(epochs.map((e) => h_flex().id(`epoch-${e.epoch}`).w_full().flex_none().gap(10).px(8).py(2).rounded(4)
@@ -395,12 +405,12 @@ export class PlanGraph extends View {
             .child(e.stats ? `${e.stats.done}/${e.stats.nodes} done, ${e.stats.failed} failed` : ""))
           .child(div().min_w(0).truncate().text_color(t.dim).child(e.start_reason ?? "")))));
     }
-    head.child(views);
+    head.child(h_flex().w_full().flex_wrap().gap(12).items_center().child(views).child(tally).child(right));
     if (s.history) {
       head.child(div().w_full().text_color(onTheme("#fabe3c", light)).child(
         `Past epoch ${s.epoch}, read-only. Steps are the plan's current ones, each as its last run of that epoch left it; nothing here can be answered.`));
     }
-    return head.child(h_flex().flex_wrap().gap(12).children(counts));
+    return head;
   }
 
   canvas(plan, t, light) {
@@ -672,14 +682,13 @@ export class PlanGraph extends View {
   detailArea(d, t, light) {
     const { node } = d;
     const look = stateLook(node.folded ? "done" : node.state);
-    const heading = (text) => div().pt(8).text_color(t.dim).font_semibold().child(text);
     const link = (side) => (other) => {
       const l = stateLook(other.folded ? "done" : other.state);
-      return h_flex().id(`${side}-${other.id}`).gap(6).px(4).py(2).rounded(4).cursor_pointer()
+      return h_flex().id(`${side}-${other.id}`).w_full().gap(8).items_center().px(4).py(3).rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.select(other.id, cx))
-        .child(div().font_family(MARK_FONT).text_color(onTheme(l.color, light)).child(other.folded ? FOLDED_MARK : l.mark))
-        .child(div().min_w(0).truncate().child(nodeName(other)));
+        .child(div().font_family(MARK_FONT).flex_none().text_color(onTheme(l.color, light)).child(other.folded ? FOLDED_MARK : l.mark))
+        .child(div().flex_1().min_w(0).truncate().child(nodeName(other)));
     };
     // A step with hundreds of neighbours lists the first of them.
     const some = (list, side) => [
@@ -687,39 +696,38 @@ export class PlanGraph extends View {
       ...(list.length > LISTED ? [div().px(4).text_color(t.muted).child(`and ${list.length - LISTED} more`)] : []),
     ];
     const items = d.items.map((i) => {
-      const box = v_flex().gap(3).p(8).rounded(6).border(1).border_color(onTheme("#fabe3c", light))
+      const box = v_flex().w_full().flex_none().gap(4).p(14).rounded(16).border(1).border_color(onTheme("#fabe3c", light)).bg(t.raised)
         .child(div().font_semibold().child([i.type, i.item_kind, i.held_why].filter(Boolean).join(" · ")));
       for (const line of [i.title !== node.title && i.title, i.detail !== i.title && i.detail, i.cap]) {
-        if (line) box.child(div().child(line));
+        if (line) box.child(div().w_full().text_color(t.muted).child(line));
       }
       const choices = i.options ?? i.actions;
       if (choices?.length) box.child(div().text_color(t.muted).child(`answers: ${choices.join(", ")}`));
       return box;
     });
-    const list = v_flex().id("detail-scroll").size_full().min_h(0).p(10).gap(4)
+    const list = v_flex().id("detail-scroll").size_full().min_h(0).p(14).gap(12)
       .overflow_y_scrollbar().track_scroll(this.side)
-      .child(h_flex().gap(6).items_center()
-        .child(div().font_family(MARK_FONT).text_size(14).text_color(onTheme(look.color, light))
-          .child(node.folded ? FOLDED_MARK : look.mark))
-        .child(div().flex_1().font_semibold().text_color(onTheme(look.color, light))
-          .child(node.folded ? "done, folded" : look.label))
-        .child(div().id("detail-close").px(6).rounded(4).cursor_pointer().text_color(t.muted)
+      .child(h_flex().w_full().flex_none().gap(8).items_center()
+        .child(pill(node.folded ? "done, folded" : look.label, onTheme(look.color, light)))
+        .child(div().flex_1())
+        .child(div().id("detail-close").px(8).py(2).rounded(6).cursor_pointer().text_color(t.muted)
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.select(null, cx)).child("✕")))
-      .child(div().text_size(14).child(node.title || nodeName(node)))
-      .child(div().text_color(t.dim).child([node.kind ?? "task", !node.folded && node.key, `layer ${node.layer}`].filter(Boolean).join(" · ")));
-    if (items.length && this.onSelect) list.child(heading("Needs you")).child(div().text_color(t.muted).child("Answered below the drawing."));
-    else if (items.length) list.child(heading("Needs you")).children(items);
-    if (d.needs.length) list.child(heading(`Needs (${d.needs.length})`)).children(some(d.needs, "needs"));
-    if (d.unblocks.length) list.child(heading(`Unblocks (${d.unblocks.length})`)).children(some(d.unblocks, "unblocks"));
+      .child(v_flex().w_full().flex_none().gap(3)
+        .child(div().w_full().text_size(18).font_semibold().child(node.title || nodeName(node)))
+        .child(div().text_color(t.dim).child([!node.folded && node.key, `layer ${node.layer}`, node.kind ?? "task"].filter(Boolean).join(" · "))));
+    if (items.length && this.onSelect) list.child(div().w_full().flex_none().text_color(onTheme("#fabe3c", light)).child("Answered below the drawing."));
+    else if (items.length) list.children(items);
+    // The parent reads the step's own details; a drawing with no parent has none.
+    if (this.onSelect && !node.folded) list.children(stepSections(t, this.info?.id === node.id ? this.info : null));
+    if (d.needs.length) list.child(section(t, "Needs", some(d.needs, "needs"), d.needs.length));
+    if (d.unblocks.length) list.child(section(t, "Unblocks", some(d.unblocks, "unblocks"), d.unblocks.length));
     // The snapshot gives a folded step's id and nothing to name it by.
     if (node.folded) {
-      list.child(div().pt(8).text_color(t.muted)
+      list.child(div().w_full().text_color(t.muted)
         .child(`${node.folded.count} finished steps, drawn as one.`));
-      list.child(div().id("unfold").pt(4).cursor_pointer().text_color(t.accent)
-        .on_click((_e, cx) => { this.unfold(node); cx.notify(); }).child("Open these steps (Enter)"));
+      list.child(button("unfold", "Open these steps (Enter)", t, (cx) => { this.unfold(node); cx.notify(); }));
     } else if (this.folds.opened.some((ids) => ids.includes(node.id))) {
-      list.child(div().id("refold").pt(8).cursor_pointer().text_color(t.accent)
-        .on_click((_e, cx) => { this.refold(node.id); cx.notify(); }).child("Fold these steps again (x)"));
+      list.child(button("refold", "Fold these steps again (x)", t, (cx) => { this.refold(node.id); cx.notify(); }));
     }
     return div().w(SIDE).flex_shrink_0().min_h(0).border_l(1).border_color(t.border).bg(t.chrome)
       .child(list);

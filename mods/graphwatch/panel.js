@@ -75,6 +75,9 @@ export class Panel {
     this.message = "";
     this.runs = {}; // graph id -> { server, lines, stopping, at }
     this.runAsk = null; // the question before workers are started
+    this.epochAsk = null; // the question before a new epoch is started
+    this.wantsStep = ""; // the step whose details are on screen
+    this.step = null; // { graph, id, node, runs, error }
     this.runError = "";
     this.runBusy = "";
     this.importError = "";
@@ -151,6 +154,9 @@ export class Panel {
     this.chosen = true;
     this.confirm = null;
     this.runAsk = null;
+    this.epochAsk = null;
+    this.wantsStep = "";
+    this.step = null;
     this.runError = "";
     this.message = "";
     this.changed();
@@ -238,6 +244,7 @@ export class Panel {
           await this.readSlug(flags, gen);
           if (gen === this.gen) await this.readRun(this.pin.graph, gen);
         }
+        if (gen === this.gen) await this.readStep(this.pin.graph, flags, gen);
         return;
       }
       const r = await this.graphwatch(m.graphsArgs(flags));
@@ -259,6 +266,7 @@ export class Panel {
       if (!this.chosen && !this.counts[this.selected]?.items?.length) this.selected = m.sortGraphs(this.graphs, this.counts)[0]?.id ?? "";
       if (this.selected) await this.readNodes(this.selected, flags, gen);
       if (this.selected) await this.readRun(this.selected, gen);
+      if (this.selected && gen === this.gen) await this.readStep(this.selected, flags, gen);
     } catch (e) {
       if (gen === this.gen) this.failed(String(e?.message ?? e));
     }
@@ -348,6 +356,34 @@ export class Panel {
     if (gen === this.gen && r.code === 0) this.nodes[graph] = JSON.parse(r.stdout);
   }
 
+  /** The details of the step on screen, `nodes show`. */
+  async readStep(graph, flags, gen) {
+    const id = this.wantsStep;
+    if (!id) return;
+    let next;
+    try {
+      const r = await this.graphwatch(m.showArgs(graph, id, flags));
+      if (r.code !== 0) throw new Error(m.said(r));
+      const { node, runs } = JSON.parse(r.stdout);
+      next = { graph, id, node, runs: runs ?? [], error: "" };
+    } catch (e) {
+      next = { graph, id, node: null, runs: [], error: String(e?.message ?? e) };
+    }
+    if (gen !== this.gen || id !== this.wantsStep) return;
+    if (JSON.stringify(next) === JSON.stringify(this.step)) return;
+    this.step = next;
+    this.changed();
+  }
+
+  /** Which step's details are wanted ("" none). */
+  showStep(id) {
+    if ((id ?? "") === this.wantsStep) return Promise.resolve();
+    this.wantsStep = id ?? "";
+    this.step = null;
+    this.changed();
+    return this.wantsStep ? this.tick() : Promise.resolve();
+  }
+
   /** The pinned plan's slug: a dispatcher started in a terminal may be named by it. */
   async readSlug(flags, gen) {
     const graph = this.graphs[0];
@@ -420,10 +456,29 @@ export class Panel {
     this.changed();
   }
 
+  /** The folder workers are given, or why there is none. There is no default. */
+  folderOf(folder) {
+    const home = this.tools?.userHome ?? "";
+    let dir = String(folder ?? "").trim();
+    if (!dir) return { dir: "", why: "Choose the folder the workers should work in. There is no default." };
+    if (dir === "~" || dir.startsWith("~/")) dir = `${home}${dir.slice(1)}`;
+    if (!dir.startsWith("/")) return { dir: "", why: "The folder to work in must be an absolute path (or start with ~/)." };
+    return { dir, why: "" };
+  }
+
+  runQuestion(graph, workers, folder) {
+    const { dir, why } = this.folderOf(folder);
+    return {
+      graph: m.word(graph.id), workers, dir, why,
+      sentence: runner.runSentence({ name: m.planName(graph, this.graphs), workers, folder: dir }),
+    };
+  }
+
   /** A press of Run: nothing starts until it is confirmed. */
   askRun(workers, folder) {
     this.runError = "";
     this.runAsk = null;
+    this.epochAsk = null;
     this.confirm = null;
     this.chosen = true;
     try {
@@ -431,28 +486,39 @@ export class Panel {
       if (why) throw new Error(why);
       const graph = this.graphs.find((g) => g.id === this.selected);
       if (!graph) return;
-      const home = this.tools.userHome;
-      let dir = String(folder ?? "").trim() || `${home}/apps`;
-      if (dir === "~" || dir.startsWith("~/")) dir = `${home}${dir.slice(1)}`;
-      if (!dir.startsWith("/")) throw new Error("The folder to work in must be an absolute path (or start with ~/).");
-      this.runAsk = {
-        graph: m.word(graph.id), workers, dir, gen: this.gen, port: this.lite.port, at: this.host.now(),
-        sentence: runner.runSentence({ name: m.planName(graph, this.graphs), workers, folder: dir }),
-      };
+      this.runAsk = { ...this.runQuestion(graph, workers, folder), gen: this.gen, port: this.lite.port, at: this.host.now() };
     } catch (e) {
       this.runError = String(e?.message ?? e);
     }
     this.changed();
   }
 
+  /** The workers or folder typed into the open question. */
+  updateRun(workers, folder) {
+    const c = this.runAsk;
+    const graph = c && this.graphs.find((g) => g.id === c.graph);
+    if (!graph || this.runBusy) return;
+    const next = this.runQuestion(graph, workers, folder);
+    if (next.sentence === c.sentence && next.why === c.why) return;
+    Object.assign(c, next);
+    this.changed();
+  }
+
   cancelRun() {
     this.runAsk = null;
+    this.epochAsk = null;
     this.changed();
   }
 
   async startRun() {
     const c = this.runAsk;
     if (!c || this.runBusy || c.gen !== this.gen || this.host.now() - c.at < CONFIRM_MS) return;
+    if (!c.dir) {
+      this.runError = c.why;
+      this.changed();
+      return;
+    }
+    this.runError = "";
     this.runBusy = "start";
     this.changed();
     try {
@@ -480,6 +546,109 @@ export class Panel {
     }
     this.runBusy = "";
     if (this.runAsk === c) this.runAsk = null;
+    this.changed();
+    return this.tick();
+  }
+
+  /** Why a new epoch cannot be started from here, or "". */
+  epochBlocker() {
+    if (this.endpoint().id !== "lite") return "A new epoch is offered for Lite on this computer only.";
+    if (!this.lite?.running) return "A new epoch needs Graph Watch Lite to be running.";
+    return this.tools?.gwlite ? "" : "A new epoch needs gwlite, which was not found.";
+  }
+
+  /** A live dispatcher counts the last epoch's attempts against the new one, so it is stopped first. */
+  async noDispatcher(graph) {
+    if (this.runBlocker()) return;
+    const all = await this.dispatch(["status"]);
+    if (all.code === 0 && this.liveDispatcher(all.stdout, graph)) {
+      if (this.runs[graph]) this.runs[graph].at = 0;
+      throw new Error("A dispatcher is running for this plan. Stop it first: it would carry this epoch's attempt counts into the next.");
+    }
+  }
+
+  async reset(graph, ...more) {
+    const r = await this.host.exec(this.tools.gwlite, ["reset", m.word(graph), "--json", ...more, "--home", this.tools.liteHome], { timeout: 30000 });
+    if (r.code !== 0) throw new Error(m.said(r).replace(/^gwlite reset: /, ""));
+    return JSON.parse(r.stdout);
+  }
+
+  /** A press of New epoch: the preview is read, and nothing changes until it is confirmed. */
+  async askEpoch() {
+    const graph = this.selected;
+    if (this.runBusy || !graph) return;
+    this.runError = "";
+    this.runAsk = null;
+    this.epochAsk = null;
+    this.confirm = null;
+    this.chosen = true;
+    const gen = this.gen;
+    this.runBusy = "preview";
+    this.changed();
+    try {
+      const why = this.epochBlocker();
+      if (why) throw new Error(why);
+      await this.noDispatcher(graph);
+      const p = await this.reset(graph);
+      const would = p.would ?? {};
+      if (would.needs_force) throw new Error("Work is still running in this epoch. Let it finish (or cancel it) before starting a new one.");
+      if (gen === this.gen && graph === this.selected) {
+        const name = m.planName(this.graphs.find((g) => g.id === graph), this.graphs);
+        this.epochAsk = {
+          graph, gen, epoch: Number(p.epoch), at: this.host.now(), why: "",
+          sentence: `Start epoch ${would.epoch} of “${name}”? ${would.nodes_reset} steps go back to unrun. Epoch ${p.epoch} and its runs stay as history.`,
+          lost: (would.lost ?? []).map((l) => `${l.key}: ${l.detail}`),
+        };
+      }
+    } catch (e) {
+      if (gen === this.gen) this.runError = String(e?.message ?? e);
+    }
+    this.runBusy = "";
+    this.changed();
+  }
+
+  /** The confirm of New epoch; with `run`, workers are started on it straight after. */
+  async startEpoch({ run = false, workers = 1, folder = "" } = {}) {
+    const c = this.epochAsk;
+    if (!c || this.runBusy || c.gen !== this.gen || this.host.now() - c.at < CONFIRM_MS) return;
+    if (run) {
+      // Checked before the reset: an epoch is not started for a run that cannot follow.
+      const why = this.runBlocker() || this.folderOf(folder).why;
+      if (why) {
+        c.why = why;
+        this.changed();
+        return;
+      }
+    }
+    this.runBusy = "epoch";
+    this.runError = "";
+    this.changed();
+    let started = false;
+    try {
+      await this.probe();
+      await this.noDispatcher(c.graph);
+      if (this.epochAsk !== c || c.gen !== this.gen) throw new Error("");
+      await this.reset(c.graph, "--confirm-epoch", String(c.epoch));
+      started = true;
+    } catch (e) {
+      if (c.gen === this.gen) this.runError = String(e?.message ?? e);
+    }
+    this.runBusy = "";
+    if (this.epochAsk === c) this.epochAsk = null;
+    if (!started || c.gen !== this.gen) {
+      this.changed();
+      return;
+    }
+    delete this.runs[c.graph];
+    this.drawing = { epoch: 0, all: this.drawing.all, opened: [] };
+    this.stamp++;
+    this.message = `Epoch ${c.epoch + 1} started: every step is unrun again.`;
+    const graph = this.graphs.find((g) => g.id === c.graph);
+    if (run && graph && this.selected === c.graph) {
+      // Already confirmed, with the cost said, so it is not asked twice.
+      this.runAsk = { ...this.runQuestion(graph, workers, folder), gen: this.gen, port: this.lite.port, at: this.host.now() - CONFIRM_MS };
+      return this.startRun();
+    }
     this.changed();
     return this.tick();
   }
