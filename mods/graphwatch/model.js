@@ -379,3 +379,31 @@ export function shown({ window, overlay, panes, spaces, tab: own }) {
   if (own && mine.some((p) => p.tab === own)) return own === tab;
   return mine.some((p) => p.tab === tab);
 }
+
+export const rowKey = (row) => (row.kind === "folder" ? `f:${row.path}` : `g:${row.graph.id}`);
+
+/** What an arrow or Enter does in the tree of `directory`: where the cursor goes, and what to do there.
+ *  Nothing here starts a run or answers anything. */
+export function listKey(rows, cursor, key) {
+  if (!rows.length) return { cursor };
+  const at = rows.findIndex((r) => rowKey(r) === cursor);
+  const to = (i) => {
+    const row = rows[i];
+    return { cursor: rowKey(row), index: i, ...(row.kind === "graph" ? { act: "select", id: row.graph.id } : {}) };
+  };
+  if (at < 0) return ["up", "down", "left", "right"].includes(key) ? to(0) : { cursor };
+  const row = rows[at];
+  const toggle = { cursor, index: at, act: "toggle", path: row.path };
+  if (key === "up") return to(Math.max(0, at - 1));
+  if (key === "down") return to(Math.min(rows.length - 1, at + 1));
+  if (key === "enter") return row.kind === "folder" ? toggle : { cursor, index: at, act: "open", id: row.graph.id };
+  if (key === "right" && row.kind === "folder") {
+    if (!row.open) return toggle;
+    return rows[at + 1]?.depth > row.depth ? to(at + 1) : { cursor };
+  }
+  if (key === "left") {
+    if (row.kind === "folder" && row.open) return toggle;
+    for (let i = at - 1; i >= 0; i--) if (rows[i].depth < row.depth) return to(i);
+  }
+  return { cursor };
+}

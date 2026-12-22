@@ -5,12 +5,12 @@
 // the sign-in and the needs-you rules; this file only draws and presses.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   exec, hc, readTextFile, pickFiles, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
-import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
+import { POLL_MS, itemView, stepCounts, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { itemsFor } from "./graph-layout.js";
 import { sample, sampleGraph } from "./sample.js";
@@ -37,6 +37,12 @@ export default class GraphWatch extends View {
     this.workers = 1;
     this.focus = null; // asked for and not yet shown
     this.focused = 0;
+    this.keys = cx.focus_handle();
+    this.list = ScrollHandle.new();
+    this.cursor = ""; // the row the keys are on
+    this.tookKeys = false;
+    this.pulses = 0;
+    this.inFilter = false;
     const host = {
       exec: (cmd, args, opts) => exec(cmd, args, opts),
       hc: (args) => hc(args),
@@ -104,6 +110,11 @@ export default class GraphWatch extends View {
     if (!this.tab || !where.panes.some((p) => p.mod === "graphwatch" && p.tab === this.tab)) this.tab = ownTab(where);
     const visible = shown({ ...where, tab: this.tab });
     this.claimTab(where);
+    // The dialog takes the keyboard when it opens, once it has been drawn.
+    if (!this.tookKeys && this.pulses++ && !this.pinned && where.overlay) {
+      this.tookKeys = true;
+      this.keys.focus();
+    }
     this.takeFocus();
     if (visible && now - this.last >= POLL_MS && this.panel.due()) {
       this.last = now;
@@ -175,6 +186,11 @@ export default class GraphWatch extends View {
     for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["folder", "folder to work in (default ~/apps)"]]) {
       this.input(key, label);
     }
+    if (!this.watched && this.inputs.filter) {
+      this.watched = true;
+      this.inputs.filter.on("focus", () => { this.inFilter = true; });
+      this.inputs.filter.on("blur", () => { this.inFilter = false; });
+    }
     if (!this.folderSet && this.inputs.folder) {
       this.folderSet = true;
       const saved = checking() ? "" : shared(FOLDER);
@@ -192,6 +208,65 @@ export default class GraphWatch extends View {
       await done;
       this.flush(cx);
     });
+  }
+
+  rows() {
+    const p = this.panel;
+    return directory(p.graphs, p.counts, p.closedFolders(), this.value("filter"));
+  }
+
+  /** The row the keys are on: the one last moved to or clicked, else the chosen graph's. */
+  cursorIn(rows) {
+    return rows.some((r) => rowKey(r) === this.cursor) ? this.cursor : `g:${this.panel.selected}`;
+  }
+
+  /** Arrows, Enter and "/" in the panel. No key starts a run or answers anything. */
+  onKey(e, cx) {
+    const m = e.modifiers;
+    if (m?.control || m?.alt || m?.platform || m?.shift) return;
+    const p = this.panel;
+    let key = e.key;
+    if (!this.keys.is_focused()) {
+      // A field has the keyboard: only leaving the filter for the list is ours.
+      if (!this.inFilter || (key !== "down" && key !== "enter")) return;
+      this.inputs.filter.blur();
+      this.keys.focus();
+      this.cursor = "";
+      const first = this.rows()[0];
+      if (!first) return;
+      cx.stop_propagation();
+      this.cursor = rowKey(first);
+      this.list.scroll_to_item(0);
+      this.redraw = true;
+      if (first.kind === "graph") this.act(cx, () => p.select(first.graph.id));
+      else this.flush(cx);
+      return;
+    }
+    if (key === "/") {
+      if (!p.graphs.length || !this.inputs.filter) return;
+      cx.stop_propagation();
+      this.inputs.filter.focus();
+      return;
+    }
+    if (!["up", "down", "left", "right", "enter"].includes(key)) return;
+    const rows = this.rows();
+    if (!rows.length) return;
+    cx.stop_propagation();
+    const at = this.cursorIn(rows);
+    const move = listKey(rows, at, key);
+    this.cursor = move.cursor;
+    if (move.index !== undefined) this.list.scroll_to_item(move.index);
+    this.redraw = true;
+    if (move.act === "toggle") this.act(cx, () => p.toggle(move.path));
+    else if (move.act === "select" && move.id !== p.selected) {
+      this.openError = "";
+      this.act(cx, () => p.select(move.id));
+    } else if (move.act === "open") {
+      this.act(cx, () => {
+        if (move.id !== p.selected) p.select(move.id);
+        return this.open();
+      });
+    } else this.flush(cx);
   }
 
   /** Open: the plan drawn natively in a tab. Terminal view: graphwatch's own. */
@@ -392,10 +467,16 @@ export default class GraphWatch extends View {
     const row = (id, depth) => h_flex().id(id).w_full().flex_none().h(26).pr(8).pl(8 + 12 * depth).gap(6).items_center()
       .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover));
     const name = (text) => div().flex_1().min_w(0).truncate().child(text);
-    const rows = directory(p.graphs, p.counts, p.closedFolders(), this.filter).map((r) => {
+    const tree = directory(p.graphs, p.counts, p.closedFolders(), this.filter);
+    const cursor = this.cursorIn(tree);
+    const rows = tree.map((r) => {
       if (r.kind === "folder") {
         return row(`f-${r.path}`, r.depth)
-          .on_click((_e, cx) => this.act(cx, () => p.toggle(r.path)))
+          .when(cursor === rowKey(r), (el) => el.bg(t.selected))
+          .on_click((_e, cx) => this.act(cx, () => {
+            this.cursor = rowKey(r);
+            return p.toggle(r.path);
+          }))
           .child(div().w(10).flex_none().text_color(t.muted).child(r.open ? "▾" : "▸"))
           .child(name(r.name).font_semibold())
           .child(div().flex_none().text_color(t.blocked).child(`${needing(r.needs)}${r.partial ? " …" : ""}`))
@@ -406,9 +487,10 @@ export default class GraphWatch extends View {
       const n = c?.items?.length;
       const mark = c?.error ? "?" : n === undefined ? "…" : needing(n);
       return row(`g-${g.id}`, r.depth)
-        .when(g.id === p.selected, (el) => el.bg(t.selected))
+        .when(g.id === p.selected, (el) => el.bg(cursor.startsWith("f:") ? t.hover : t.selected))
         .on_click((_e, cx) => this.act(cx, () => {
           this.openError = "";
+          this.cursor = rowKey(r);
           return p.select(g.id);
         }))
         .child(div().w(10).flex_none())
@@ -419,7 +501,7 @@ export default class GraphWatch extends View {
     return [
       this.field("filter", t),
       rows.length
-        ? v_flex().id("graphs").w_full().flex_none().max_h(240).overflow_y_scroll().children(rows)
+        ? v_flex().id("graphs").w_full().flex_none().max_h(240).overflow_y_scroll().track_scroll(this.list).children(rows)
         : this.note(`No graph matches "${this.filter.trim()}".`, t.dim),
     ];
   }
@@ -519,7 +601,7 @@ export default class GraphWatch extends View {
     const p = this.panel;
     const all = totals(p.graphs, p.counts);
     const badge = !p.loaded ? "" : `${all.needs} need${all.needs === 1 ? "s" : ""} you${all.read < all.of ? ` · read ${all.read} of ${all.of} graphs` : ""}`;
-    const body = v_flex().id("graphwatch").size_full().overflow_y_scroll().p(12).gap(8).bg(t.surface).text_color(t.foreground).text_size(12)
+    const body = v_flex().id("graphwatch").track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, cx)).size_full().overflow_y_scroll().p(12).gap(8).bg(t.surface).text_color(t.foreground).text_size(12)
       .child(h_flex().w_full().flex_none().items_center().gap(8)
         .child(div().flex_1().text_size(15).font_semibold().child("Graph Watch"))
         .child(div().flex_none().text_color(all.needs > 0 ? t.blocked : t.dim).child(badge))

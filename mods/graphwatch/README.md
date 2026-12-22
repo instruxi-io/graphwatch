@@ -47,6 +47,21 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
 
 ![Confirming an answer](../pictures/confirm.png)
 
+## Keys
+
+The dialog has the keyboard as soon as it opens; in a pane, click it first.
+
+| In the panel | |
+| --- | --- |
+| ↑ ↓ | move through folders and graphs; a graph moved to is chosen |
+| → ← | open or close a folder; ← on a graph goes to its folder |
+| Enter | open the chosen graph's tab; on a folder, open or close it |
+| / | type in the filter; ↓ or Enter goes back to the list |
+| Esc | close the dialog |
+
+In a graph tab the arrows move between steps and Esc closes a step's details.
+No key starts a run or answers anything: those take a click and a confirm.
+
 ## New plan
 
 On Lite, **New plan…** files a plan document into Lite with `gwlite import`:
