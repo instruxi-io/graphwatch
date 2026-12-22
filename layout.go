@@ -1,6 +1,10 @@
 package main
 
-import "sort"
+import (
+	"maps"
+	"slices"
+	"sort"
+)
 
 // gnode is one node as the view knows it. Prereqs are the nodes it depends on:
 // stored edges point FROM the dependent TO its prerequisite (a `requires` edge reads
@@ -18,7 +22,8 @@ type gnode struct {
 
 // layers assigns each node its depth: 0 for a node with no prerequisites,
 // otherwise one below its deepest prerequisite. A cycle (only possible in a
-// graph-mode graph) is cut where it is found rather than looping.
+// graph-mode graph) is cut where it is found rather than looping. The walk goes
+// in id order, so the cut, and with it every layer, is the same every time.
 func layers(nodes map[string]*gnode) map[string]int {
 	depth := make(map[string]int, len(nodes))
 	visiting := map[string]bool{}
@@ -32,7 +37,7 @@ func layers(nodes map[string]*gnode) map[string]int {
 		}
 		visiting[id] = true
 		d := 0
-		for _, p := range nodes[id].prereqs {
+		for _, p := range slices.Sorted(slices.Values(nodes[id].prereqs)) {
 			if _, ok := nodes[p]; ok {
 				d = max(d, walk(p)+1)
 			}
@@ -41,7 +46,7 @@ func layers(nodes map[string]*gnode) map[string]int {
 		depth[id] = d
 		return d
 	}
-	for id := range nodes {
+	for _, id := range slices.Sorted(maps.Keys(nodes)) {
 		walk(id)
 	}
 	return depth

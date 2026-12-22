@@ -186,14 +186,18 @@ func lastEpoch(es []apiEpoch) int {
 	return hi
 }
 
-// currentEpoch is the epoch marked current, else the last one.
+// currentEpoch is the last epoch listed as current, else the highest one.
 func currentEpoch(es []apiEpoch) int {
+	cur := 0
 	for _, e := range es {
-		if e.Current && e.Epoch != 0 {
-			return e.Epoch
+		if e.Current {
+			cur = e.Epoch
 		}
 	}
-	return lastEpoch(es)
+	if cur == 0 {
+		return lastEpoch(es)
+	}
+	return cur
 }
 
 // completedEpochs counts the epochs that ran to the end. An epoch also ends

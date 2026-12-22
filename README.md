@@ -402,6 +402,8 @@ folding come from the layered view's own code.
   `cancelled` appear there only when a step is in them.
 - `layer` 0 is the top, `order` is left to right within a layer, both from 0.
   An edge goes `from` the prerequisite `to` the step that needs it.
+- Only finished steps with nothing unfinished anywhere behind them fold, as in
+  the watch view.
 - A folded group is one node: its `id` is `group:` and its first member's id,
   its `key` and `title` are the view's label (`×9 build`), its `state` is
   `done`, and `folded` holds `count` and the `members`' ids, which are not
@@ -413,9 +415,10 @@ folding come from the layered view's own code.
   dispatcher's lease is not a step and is left out.
 - `epoch` is 0 when the server serves no epochs.
 - The graph, the needs-you list, the nodes and the edges are separate reads, so
-  a plan that moves between them can show one step ahead of another. A watch
-  view that has been open while the plan grew keeps its nodes' places, so its
-  order can differ from a snapshot's.
+  a plan that moves between them can show one step ahead of another.
+- A watch view can order the steps within a layer differently from a snapshot:
+  one that was open while the plan grew keeps its nodes' places, and one that
+  loaded a plan of more than 200 nodes placed them as the pages arrived.
 
 ## What needs you
 
@@ -587,7 +590,9 @@ screen and ignores the scroll, pan and zoom keys.
 ## Watch view: condensing finished work
 
 A big plan is mostly finished work. In the layered view, finished nodes (done
-or cancelled) that depend on one another form a group, and a group of at least
+or cancelled) that depend on one another form a group, but only those with
+nothing unfinished anywhere behind them, so folding never draws a loop the plan
+does not have. A group of at least
 `--condense` nodes (default 8) is drawn as one `◆` node, labelled with its
 size and its members' most common key prefix, or the top two when no one
 prefix covers half (`×94 xeni·travel`). It keeps its members' edges to the rest
