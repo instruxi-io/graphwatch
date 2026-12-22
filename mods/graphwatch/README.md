@@ -119,6 +119,16 @@ and is offered for **Lite on this computer only**. For another endpoint start
 `enforcer dispatch` yourself. The shell that starts it reads Lite's key file and
 passes the key to the dispatcher; the mod itself never reads it.
 
+## Questions
+
+Run, New epoch and every answer ask first, in a dialog over the view. Nothing
+behind it can be pressed, and only its buttons confirm: no key does. Esc in a
+graph tab closes the dialog; in the Graph Watch window, which is itself a dialog
+of Herdr's, Esc closes the whole window and the question with it.
+
+**Browse…** picks the folder the workers work in (and an added endpoint's key
+file) with the system's own picker. The path can also be typed.
+
 ## New epoch
 
 **New epoch…** runs the plan again: it shows what `gwlite reset <graph>` would

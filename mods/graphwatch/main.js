@@ -7,7 +7,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import {
-  exec, hc, readTextFile, pickFiles, shared, setShared, theme, settings, checking, props, closeOverlay, run, spaces, panes, window,
+  exec, hc, readTextFile, pickFiles, pickFolder, shared, setShared, theme, settings, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
@@ -52,6 +52,10 @@ export default class GraphWatch extends View {
     this.focus = null; // asked for and not yet shown
     this.focused = 0;
     this.keys = cx.focus_handle();
+    this.modalKeys = cx.focus_handle();
+    this.asked = ""; // the question the dialog is showing
+    this.browsing = false;
+    this.pickError = "";
     this.list = ScrollHandle.new();
     this.cursor = ""; // the row the keys are on
     this.tookKeys = false;
@@ -156,6 +160,7 @@ export default class GraphWatch extends View {
       this.keys.focus();
     }
     this.takeFocus();
+    this.focusAsk();
     if (this.awaiting && !this.opening) this.openAwaited(where.spaces, now);
     if (mayRead(visible, this.hasRead) && now - this.last >= POLL_MS && this.panel.due()) {
       this.last = now;
@@ -305,6 +310,8 @@ export default class GraphWatch extends View {
     const m = e.modifiers;
     if (m?.control || m?.alt || m?.platform || m?.shift) return;
     const p = this.panel;
+    // The list is behind a dialog: its keys do nothing.
+    if (this.asking()) return;
     // The list is not on screen while a new plan is being made.
     if (this.planning()) return;
     let key = e.key;
@@ -369,6 +376,54 @@ export default class GraphWatch extends View {
       at: Date.now(),
     });
     return this.open();
+  }
+
+  /** Which question is open over the view: "run", "epoch", "confirm" or "". */
+  asking() {
+    const p = this.panel;
+    return p.runAsk ? "run" : p.epochAsk ? "epoch" : p.confirm ? "confirm" : "";
+  }
+
+  /** The dialog takes the keyboard when it opens, so Esc reaches it, and gives it back. */
+  focusAsk() {
+    const asked = this.asking();
+    if (asked === this.asked) return;
+    this.asked = asked;
+    this.pickError = "";
+    if (asked) this.modalKeys.focus();
+    else if (!this.pinned) this.keys.focus();
+  }
+
+  cancelAsk() {
+    if (this.panel.confirm) this.panel.cancel();
+    else this.panel.cancelRun();
+    this.redraw = true;
+  }
+
+  /** The system's folder or file picker, into a field. The field can still be typed in. */
+  async browse(key, folder) {
+    if (this.browsing) return;
+    this.browsing = true;
+    this.pickError = "";
+    try {
+      const picked = folder
+        ? await pickFolder({ prompt: "Folder the workers work in" })
+        : (await pickFiles({ prompt: "Key file", multiple: false }))?.[0];
+      if (picked) {
+        this.inputs[key].set_value(picked);
+        if (this.panel.epochAsk) this.panel.epochAsk.why = "";
+      }
+    } catch (e) {
+      this.pickError = `No picker here (${String(e?.message ?? e)}): type the path.`;
+    }
+    this.browsing = false;
+    this.redraw = true;
+  }
+
+  pathField(key, folder, t) {
+    return h_flex().w_full().flex_none().gap(8).items_center()
+      .child(div().flex_1().min_w(0).child(this.field(key, t)))
+      .child(this.button(`browse-${key}`, "Browse…", t, () => this.browse(key, folder)));
   }
 
   async choose() {
@@ -562,7 +617,8 @@ export default class GraphWatch extends View {
       menu.child(v_flex().w_full().flex_none().gap(4)
         .child(this.field("add.name", t))
         .child(this.field("add.base", t))
-        .child(this.field("add.key", t))
+        .child(this.pathField("add.key", false, t))
+        .when(Boolean(this.pickError), (el) => el.child(this.note(this.pickError, t.blocked)))
         .child(h_flex().gap(8).items_center()
           .child(this.button("ep-save", "Save endpoint", t, () => {
             this.addError = p.addEndpoint({ name: this.value("add.name"), base: this.value("add.base"), keyFile: this.value("add.key") });
@@ -706,13 +762,7 @@ export default class GraphWatch extends View {
     if (view.detail) card.child(div().w_full().text_color(t.muted).child(view.detail));
     if (view.none) card.child(div().w_full().text_color(t.dim).child(view.none));
     else if (p.stale(p.selected)) card.child(div().w_full().text_color(t.dim).child("Not answerable until it is read again."));
-    else if (asking) {
-      // At the far side from the button just pressed, so a second click lands on nothing.
-      card.child(div().w_full().font_semibold().child(p.confirm.sentence))
-        .child(h_flex().w_full().justify_end().gap(8)
-          .child(this.button(`no-${item.id}`, "Cancel", t, () => p.cancel()))
-          .child(this.button(`yes-${item.id}`, p.answering ? "Sending…" : "Confirm", t, () => p.answer(), true)));
-    } else {
+    else {
       for (const f of view.fields) card.child(this.field(`${item.id}.${f.name}`, t));
       const answers = view.buttons.map((word, i) => this.button(`a-${item.id}-${i}`, word, t, () => {
         const values = Object.fromEntries(view.fields.map((f) => [f.name, this.value(`${item.id}.${f.name}`)]));
@@ -735,14 +785,49 @@ export default class GraphWatch extends View {
           this.redraw = true;
         }, this.workers === n, { small: true }))),
       div().w_full().text_color(t.muted).child("Folder"),
-      this.field("folder", t),
+      this.pathField("folder", true, t),
+      ...(this.pickError ? [this.note(this.pickError, t.blocked)] : []),
     ];
   }
 
-  /** The open question before workers or a new epoch, or null. */
+  /** The open question as a dialog over the dimmed view, or null. No key confirms it. */
+  renderModal(t) {
+    const body = this.panel.confirm ? this.renderConfirm(t) : this.renderAsk(t);
+    if (!body) return null;
+    // Stopped here, a press or a wheel does not reach the list or drawing underneath.
+    const hold = (_e, cx) => cx.stop_propagation();
+    return div().id("ask").absolute().inset_0().track_focus(this.modalKeys)
+      .on_mouse_down("left", hold).on_mouse_down("right", hold).on_scroll_wheel(hold)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        cx.stop_propagation();
+        this.act(cx, () => this.cancelAsk());
+      })
+      .child(div().absolute().inset_0().bg(t.background).opacity(0.75))
+      .child(v_flex().absolute().inset_0().items_center().justify_center().p(16)
+        .child(v_flex().id("modal").w_full().max_w(480).max_h_full().overflow_y_scroll()
+          .rounded(16).border(1).border_color(t.accent).bg(t.raised).child(body)));
+  }
+
+  /** The answer about to be sent, said in full. */
+  renderConfirm(t) {
+    const p = this.panel;
+    const c = p.confirm;
+    const stale = p.stale(c.graph);
+    const out = v_flex().w_full().flex_none().gap(12).p(16)
+      .child(div().w_full().text_size(14).font_semibold().child("Confirm"))
+      .child(div().w_full().child(c.sentence));
+    if (stale) out.child(div().w_full().text_color(t.dim).child("Not answerable until it is read again."));
+    if (p.errors[c.item]) out.child(div().w_full().text_color(t.blocked).child(p.errors[c.item]));
+    const row = h_flex().w_full().justify_end().gap(8).child(this.button("confirm-no", "Cancel", t, () => p.cancel()));
+    if (!stale) row.child(this.button("confirm-yes", p.answering ? "Sending…" : "Confirm", t, () => p.answer(), true));
+    return out.child(row);
+  }
+
+  /** The question before workers or a new epoch, or null. */
   renderAsk(t) {
     const p = this.panel;
-    const card = () => v_flex().w_full().flex_none().gap(8).p(14).rounded(16).border(1).border_color(t.accent).bg(t.raised);
+    const card = () => v_flex().w_full().flex_none().gap(10).p(16);
     const go = () => {
       setShared(FOLDER, this.value("folder"));
       return { workers: this.workers, folder: this.value("folder") };
@@ -754,7 +839,7 @@ export default class GraphWatch extends View {
         .children(this.runChoices(t))
         .child(div().w_full().child(c.sentence))
         .when(Boolean(c.why), (el) => el.child(div().w_full().text_color(t.ansi3).child(c.why)))
-        // Cancel sits where Run was, so a second click starts nothing.
+        .when(Boolean(p.runError), (el) => el.child(div().w_full().text_color(t.blocked).child(p.runError)))
         .child(h_flex().w_full().gap(8)
           .child(this.button("run-no", "Cancel", t, () => p.cancelRun()))
           .child(div().flex_1())
@@ -780,6 +865,7 @@ export default class GraphWatch extends View {
             `“New epoch and run” also starts up to ${this.workers} model worker${this.workers === 1 ? "" : "s"}, which costs real money until the plan finishes or you stop it. They run commands and change files under that folder, and may push branches and open pull requests.`));
       }
       if (c.why) out.child(div().w_full().text_color(t.ansi3).child(c.why));
+      if (p.runError) out.child(div().w_full().text_color(t.blocked).child(p.runError));
       const busy = p.runBusy === "epoch" || p.runBusy === "start";
       const row = h_flex().w_full().flex_wrap().gap(8)
         .child(this.button("epoch-no", "Cancel", t, () => p.cancelRun()))
@@ -796,7 +882,12 @@ export default class GraphWatch extends View {
     const p = this.panel;
     const read = this.pinned && p.snapshot();
     if (!read || p.drawing.epoch || read.data.history) return null;
-    const act = (work) => (cx) => this.act(cx, work);
+    // Pressed in the drawing, whose context would redraw only the drawing: the
+    // clock flushes with ours, so the question over the tab appears at once.
+    const act = (work) => (cx) => cx.spawn(async () => {
+      await work();
+      this.redraw = true;
+    });
     const run = p.runs[p.selected];
     const list = [];
     if (!p.epochBlocker() && !run?.server) {
@@ -836,8 +927,6 @@ export default class GraphWatch extends View {
     const p = this.panel;
     const bar = v_flex().id("run-bar").w_full().flex_none().max_h(380).overflow_y_scroll()
       .px(16).py(10).gap(8).border_t(1).border_color(t.border).children(this.runLines(t));
-    const ask = this.renderAsk(t);
-    if (ask) return bar.child(ask);
     const why = p.runBlocker();
     if (why) bar.child(this.note(why, t.dim));
     const run = p.runs[p.selected];
@@ -933,18 +1022,19 @@ export default class GraphWatch extends View {
     const root = v_flex().id("graph-tab").size_full().bg(t.surface).text_color(t.foreground).text_size(12);
     if (notes.length) root.child(v_flex().id("graph-notes").w_full().flex_none().p(10).gap(6).children(notes));
     root.child(div().flex_1().min_h(0).w_full().child(this.graph));
-    const ask = this.renderAsk(t);
     const lines = p.drawing.epoch || read?.data.history ? [] : this.runLines(t);
-    if (ask || lines.length) {
+    if (lines.length) {
       root.child(v_flex().id("graph-run").w_full().flex_none().max_h(380).overflow_y_scroll()
         .p(10).gap(8).border_t(1).border_color(t.border)
-        .child(v_flex().w_full().max_w(700).flex_none().gap(8).children(lines).children(ask ? [ask] : [])));
+        .child(v_flex().w_full().max_w(700).flex_none().gap(8).children(lines)));
     }
     if (cards.length) {
       root.child(v_flex().id("graph-answers").w_full().flex_none().max_h(300).overflow_y_scroll()
         .p(10).gap(8).border_t(1).border_color(t.border)
         .child(v_flex().w_full().max_w(700).flex_none().gap(8).children(cards)));
     }
+    const modal = this.renderModal(t);
+    if (modal) root.child(modal);
     return root;
   }
 
@@ -987,6 +1077,9 @@ export default class GraphWatch extends View {
       body.child(div().w(LIST).flex_none().min_h(0).border_r(1).border_color(t.border).child(this.renderList(t)))
         .child(div().flex_1().min_w(0).min_h(0).child(right));
     }
-    return root.child(body);
+    root.child(body);
+    const modal = this.renderModal(t);
+    if (modal) root.child(modal);
+    return root;
   }
 }
