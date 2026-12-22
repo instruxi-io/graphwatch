@@ -217,6 +217,27 @@ func wfPut(row []wfCell, x int, s string, col rgb, bold bool) int {
 	return x
 }
 
+// wfPart is one piece of a header line: it is written whole or not at all.
+type wfPart struct {
+	text string
+	col  rgb
+	bold bool
+}
+
+// wfPutParts writes the parts left to right from x and stops at the first one
+// that does not fit in the row whole, so a header narrower than its text loses
+// its last parts and never half a word. It returns the column after the last
+// part written.
+func wfPutParts(row []wfCell, x int, parts ...wfPart) int {
+	for _, p := range parts {
+		if x+utf8.RuneCountInString(p.text) > len(row) {
+			break
+		}
+		x = wfPut(row, x, p.text, p.col, p.bold)
+	}
+	return x
+}
+
 func wfClip(s string, n int) string {
 	if n <= 0 {
 		return ""
@@ -345,11 +366,13 @@ func renderWaterfall(tl apiTimeline, st *graphStats, held map[string]string, tit
 	// Row 1: what this is and how it stands.
 	head := blank()
 	x := wfPut(head, 0, wfClip(clean(title), w/3), wfText, true)
-	x = wfPut(head, x, fmt.Sprintf("  waterfall  %d nodes  %d started  %d finished  %d live",
-		s.Nodes, s.Started, s.Finished, s.Live), wfDim, false)
+	parts := []wfPart{{"  waterfall", wfDim, false}, {fmt.Sprintf("  %d nodes", s.Nodes), wfDim, false},
+		{fmt.Sprintf("  %d started", s.Started), wfDim, false}, {fmt.Sprintf("  %d finished", s.Finished), wfDim, false},
+		{fmt.Sprintf("  %d live", s.Live), wfDim, false}}
 	if tl.Truncated {
-		wfPut(head, x, "  (truncated)", wfWait, false)
+		parts = append(parts, wfPart{"  (truncated)", wfWait, false})
 	}
+	wfPutParts(head, x, parts...)
 	rows = append(rows, head)
 	// Row 2: where the time went.
 	sum := blank()

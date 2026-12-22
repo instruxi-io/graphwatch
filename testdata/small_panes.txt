@@ -20,7 +20,7 @@ run time and tokens: not loaded                             |
                                                             |
 tab next layout · t back to the graph · arrows/jk scroll · …|
 === 40x12 (auto: tree) ===
-fx  tree  8 nodes  1 done  2 steps  disp|
+fx  tree  8 nodes  1 done  2 steps      |
 run time and tokens: not loaded         |
 ● done  ◐ running  ◎ ready  ○ waiting  ◉|
        node          state              |

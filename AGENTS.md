@@ -141,6 +141,16 @@ and say so in the commit.
     always through a rename. It is not written until the needs-you list has been
     read (a guessed `needs_you: 0` would say "running" about a plan that waits
     on a person), and the loop's exit writes `stopped` once.
+    **A header line never overprints itself.** The top line of the layered
+    and mycelium layouts is placed by `chromeRow` (`view_chrome.go`), never
+    with fixed offsets: when its parts do not all fit, whole parts are given
+    up (the events count, the seq, the word `live`, the brand, the
+    dispatcher's words; a stream that is down keeps its word longer) and the
+    plan's name is shortened with an ellipsis last, so the name and the
+    needs-you count stay down to 40 columns. The tree's and the waterfall's
+    first row is written by `wfPutParts`, whole parts or nothing. A new
+    part of a header goes through one of them and its tests
+    (`view_chrome_test.go`).
 
 ## Credentials
 
