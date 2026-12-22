@@ -41,6 +41,7 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
   selected and in view.
 - **Open** draws the plan natively in a tab of its own (below). **Terminal
   view** starts `graphwatch --graph <id>` in a terminal on this computer.
+  With no space open on this computer, these and **Show in plan** make one.
 - It reads only while it can be seen, and only some needs-you lists per pass:
   12 at a time until all have been read once (about half a minute for 100
   graphs), then 4, so with many graphs a count can be over a minute old.
@@ -59,7 +60,8 @@ The dialog has the keyboard as soon as it opens; in a pane, click it first.
 | / | type in the filter; ↓ or Enter goes back to the list |
 | Esc | close the dialog |
 
-In a graph tab the arrows move between steps and Esc closes a step's details.
+In a graph tab the arrows move between steps, Enter opens a selected group of
+finished steps, x folds it again, and Esc closes a step's details.
 No key starts a run or answers anything: those take a click and a confirm.
 
 ## New plan
@@ -124,6 +126,22 @@ Activity is made from the run history in the plan's timeline; it is not the
 live event stream. Waterfall and Activity read `graphwatch waterfall` as well.
 Zoom is for Layers and Branch.
 
+A large plan's finished steps are drawn as one (`×10 done`). Click it, or select
+it and press Enter, to draw them; x on one of them folds them again. **Show all
+steps** draws every step.
+
+### Earlier epochs
+
+Once a plan has been reset, **epoch N** at the top lists its epochs; every view
+then draws the one chosen. The current one follows later resets. An earlier one
+is read-only and says so: no answer cards, nothing needs you.
+
+A server keeps only the runs of a past epoch, so that is what is drawn: the
+plan's steps as they are **now** (less those added after the epoch ended), each
+as its last run of that epoch left it, or **not run**. Step states, links and
+questions as they were then are not kept. Waterfall and Activity are built from
+those runs alone, so they show no queued or waiting time.
+
 Click a step for its details at the side. What it needs from you appears under
 the drawing as the same card the panel shows, with the same confirm and the same
 checks on the endpoint. Items that belong to no drawn step are listed there all
@@ -173,7 +191,8 @@ if the panel says it cannot find it.
 
 ## Limits
 
-Linux and macOS; Windows is not supported. Tested with Herdr app 0.1.21 on
+Linux and macOS; Windows is not supported. A `graphwatch` whose `snapshot` has
+no `--open` or `--epoch` cannot open a folded group or draw an earlier epoch. Tested with Herdr app 0.1.21 on
 Linux, against Graph Watch Lite. **Run** was tried with a stand-in dispatcher,
 not with real workers. The hosted service, macOS and a desktop
 launcher start have not been tried.

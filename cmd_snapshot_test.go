@@ -181,3 +181,76 @@ func TestSnapshotLoopStartsAtLayerZero(t *testing.T) {
 		t.Errorf("layers %v", got)
 	}
 }
+
+func TestSnapshotEarlierEpochIsDrawnFromItsRuns(t *testing.T) {
+	routes := appendixB("lite")
+	routes["/graphs/"+fxGraph+"/epochs"] = []any{
+		map[string]any{"epoch": 2, "current": true, "started_at": "2030-01-02T00:00:00Z"},
+		map[string]any{"epoch": 1, "started_at": "2030-01-01T00:00:00Z", "ended_at": "2030-01-02T00:00:00Z"}}
+	run := func(node string, attempt int, status, verdict string) map[string]any {
+		return map[string]any{"node_id": node, "attempt": attempt, "status": status, "verdict": verdict,
+			"started_at": fmt.Sprintf("2030-01-01T0%d:00:00Z", attempt), "ended_at": fmt.Sprintf("2030-01-01T0%d:00:30Z", attempt)}
+	}
+	routes["/runs/query"] = map[string]any{"total": 4, "items": []any{
+		run(fxPrep, 2, "succeeded", ""), run(fxPrep, 1, "failed", ""),
+		run(fxFlaky, 1, "succeeded", "rejected"), run(fxWork, 1, "cancelled", "")}}
+	f := newFakeAPI(t, routes)
+	s, _ := readSnapshot(t, f, fxGraph, "--epoch", "1", "--json")
+	f.onlyReads(t)
+
+	if !s.History || s.Epoch != 1 || s.Current != 2 || len(s.Epochs) != 2 || len(s.NeedsYou) != 0 {
+		t.Fatalf("history %v epoch %d/%d needs %v", s.History, s.Epoch, s.Current, s.NeedsYou)
+	}
+	got := map[string]string{}
+	for _, n := range s.Nodes {
+		got[n.Key] = n.State
+	}
+	if got["prep"] != "done" || got["flaky"] != "failed" || got["work"] != "cancelled" || got["capped"] != "not_run" {
+		t.Errorf("states %v", got)
+	}
+	if s.Counts["done"] != 1 || s.Counts["failed"] != 1 || s.Counts["not_run"] != len(s.Nodes)-3 {
+		t.Errorf("counts %v", s.Counts)
+	}
+	if s.Timeline == nil || len(s.Timeline.Nodes) != 3 || len(s.Timeline.Nodes[0].Segments) == 0 {
+		t.Fatalf("timeline %+v", s.Timeline)
+	}
+	now, _ := readSnapshot(t, f, fxGraph, "--epoch", "2", "--json")
+	if now.History || now.Timeline != nil {
+		t.Error("the current epoch read as history")
+	}
+	if _, errOut, code := runCLI(t, f, "snapshot", fxGraph, "--epoch", "9"); code == 0 || !strings.Contains(errOut, "no epoch 9") {
+		t.Errorf("code %d %s", code, errOut)
+	}
+}
+
+func TestSnapshotOpenKeepsAGroupUnfolded(t *testing.T) {
+	routes := appendixB("lite")
+	node := func(id string) map[string]any {
+		return map[string]any{"id": id, "key": id, "type": "task", "title": id, "status": "done"}
+	}
+	edge := func(from, to string) map[string]any {
+		return map[string]any{"from_node_id": from, "to_node_id": to, "type": "requires"}
+	}
+	routes["/graphs/"+fxGraph+"/nodes"] = []any{node("a"), node("b"), node("c")}
+	routes["/graphs/"+fxGraph+"/edges"] = []any{edge("b", "a"), edge("c", "b")}
+	f := newFakeAPI(t, routes)
+	folded, _ := readSnapshot(t, f, fxGraph, "--condense", "2", "--json")
+	var group *snapshotNode
+	for i, n := range folded.Nodes {
+		if n.Folded != nil {
+			group = &folded.Nodes[i]
+		}
+	}
+	if group == nil {
+		t.Fatal("nothing folded")
+	}
+	open, _ := readSnapshot(t, f, fxGraph, "--condense", "2", "--open", group.ID, "--json")
+	if len(open.Nodes) != len(folded.Nodes)-1+len(group.Folded.Members) {
+		t.Errorf("%d nodes, folded %d", len(open.Nodes), len(folded.Nodes))
+	}
+	for _, n := range open.Nodes {
+		if n.Folded != nil {
+			t.Errorf("%s still folded", n.Key)
+		}
+	}
+}

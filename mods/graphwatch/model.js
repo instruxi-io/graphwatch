@@ -97,7 +97,13 @@ export function word(value) {
 export const graphsArgs = (flags) => ["graphs", "--json", ...flags];
 export const inboxArgs = (graph, flags) => ["inbox", word(graph), "--json", ...flags];
 export const nodesArgs = (graph, flags) => ["nodes", word(graph), "--json", ...flags];
-export const snapshotArgs = (graph, flags) => ["snapshot", word(graph), "--json", ...flags];
+/** `epoch` 0 is the current one; `all` unfolds everything, `opened` some finished steps. */
+export const snapshotArgs = (graph, flags, { epoch = 0, all = false, opened = [] } = {}) => [
+  "snapshot", word(graph), "--json",
+  ...(epoch ? ["--epoch", String(epoch)] : []),
+  ...(all ? ["--condense", "0"] : opened.length ? ["--open", opened.flat().join(",")] : []),
+  ...flags,
+];
 export const timelineArgs = (graph, flags) => ["waterfall", word(graph), "--json", ...flags];
 /** What a graph tab is known by: the graph and the endpoint it was opened for. */
 export const tabKey = (t) => JSON.stringify([t.endpoint, t.base, t.keyFile, t.graph]);
