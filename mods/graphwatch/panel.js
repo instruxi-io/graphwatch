@@ -466,6 +466,12 @@ export class Panel {
     return { dir, why: "" };
   }
 
+  /** Make the confirmed folder, and its parents, where it is missing. */
+  async makeFolder(dir) {
+    const r = await this.host.exec("sh", ["-c", runner.MAKE, "sh", dir]);
+    if (r.code !== 0) throw new Error(`Could not create the folder ${dir}: ${m.said(r)}`);
+  }
+
   runQuestion(graph, workers, folder) {
     const { dir, why } = this.folderOf(folder);
     return {
@@ -531,6 +537,8 @@ export class Panel {
           if (this.runs[c.graph]) this.runs[c.graph].at = 0;
           throw new Error("A dispatcher is already running for this plan.");
         }
+        if (this.runAsk !== c || c.gen !== this.gen) throw new Error("");
+        await this.makeFolder(c.dir);
         if (this.runAsk !== c || c.gen !== this.gen) throw new Error("");
         // The preflight comes first and can take a while; the dispatcher then runs on its own.
         const r = await this.dispatch(runner.startWords(c.graph, c.workers, c.dir), { dir: c.dir, timeout: 180000 });
@@ -627,6 +635,7 @@ export class Panel {
     try {
       await this.probe();
       await this.noDispatcher(c.graph);
+      if (run) await this.makeFolder(this.folderOf(folder).dir);
       if (this.epochAsk !== c || c.gen !== this.gen) throw new Error("");
       await this.reset(c.graph, "--confirm-epoch", String(c.epoch));
       started = true;
