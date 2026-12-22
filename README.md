@@ -280,6 +280,7 @@ move the cursor or clear your screen; `--json` output is untouched.
 | `graphwatch tail` | follow a graph's event stream as text; `--cursor` resumes from a cursor, `--save-cursor` resumes next run | `graphwatch tail --save-cursor <graph>` |
 | `graphwatch tree` | a graph as a git-style tree, printed once: one node per line with branch and merge rails; `--cols` sets the columns | `graphwatch tree <graph>` |
 | `graphwatch waterfall` | a graph's timeline as a waterfall, like a browser's network panel: one row per node on a shared time axis, `░` queued, `█` work (agent or person), `▒` waiting on a person, `◆` on the critical path; long idle stretches fold to one `┊` column unless `--linear`; `--follow` keeps it live, re-reading every `--interval` seconds (default 5); `--width` sets the columns when printing once; `--json` prints the service's timeline | `graphwatch waterfall --follow <graph>` |
+| `graphwatch snapshot` | a graph as the layered view draws it on opening, for a program that draws it itself: each step's state, layer and place, the edges, counts and what needs you (see [Snapshot](#snapshot)); `--condense` folds finished groups of at least that many steps (default 8, `0` keeps every step); takes no `--limit` | `graphwatch snapshot <graph> --json` |
 | `graphwatch help` | list commands, or describe one | `graphwatch help runs` |
 
 Output below is copied from a real run against a local fake API (ids shortened,
@@ -375,6 +376,46 @@ $ graphwatch nodes --json <graph> | jq -r '.[].key'
 design
 build
 ```
+
+## Snapshot
+
+`graphwatch snapshot <graph> --json` prints one object. State, layer, order and
+folding come from the layered view's own code.
+
+```json
+{
+  "graph": {"id": "…", "title": "…"},
+  "epoch": 1,
+  "counts": {"done": 1, "running": 0, "ready": 1, "waiting": 0, "failed": 0, "review": 0, "decide": 0, "held": 0, "over_cap": 0},
+  "needs_you": [],
+  "nodes": [
+    {"id": "a", "key": "design", "title": "Design it", "kind": "task", "state": "done", "layer": 0, "order": 0, "folded": null},
+    {"id": "b", "key": "build", "title": "Build it", "kind": "task", "state": "ready", "layer": 1, "order": 0, "folded": null}
+  ],
+  "edges": [{"from": "a", "to": "b"}]
+}
+```
+
+- `state` is `done`, `running`, `ready`, `waiting`, `failed`, `review`,
+  `decide`, `held`, `over_cap`, `verifying` or `cancelled`. `counts` counts
+  steps by state, every step of a folded group included; `verifying` and
+  `cancelled` appear there only when a step is in them.
+- `layer` 0 is the top, `order` is left to right within a layer, both from 0.
+  An edge goes `from` the prerequisite `to` the step that needs it.
+- A folded group is one node: its `id` is `group:` and its first member's id,
+  its `key` and `title` are the view's label (`×9 build`), its `state` is
+  `done`, and `folded` holds `count` and the `members`' ids, which are not
+  listed as nodes. Edges name the group.
+- `key` is the view's label, and what a `needs_you` entry's `node` names. A
+  node with no title has its key as `title`.
+- `needs_you` is the list `inbox --json` prints.
+- `kind` is `gate` for a gate and `task` for every other step. The
+  dispatcher's lease is not a step and is left out.
+- `epoch` is 0 when the server serves no epochs.
+- The graph, the needs-you list, the nodes and the edges are separate reads, so
+  a plan that moves between them can show one step ahead of another. A watch
+  view that has been open while the plan grew keeps its nodes' places, so its
+  order can differ from a snapshot's.
 
 ## What needs you
 
