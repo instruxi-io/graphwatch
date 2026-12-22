@@ -703,31 +703,38 @@ func (v *view) frame(w, h int, dt float64) string {
 
 	// Chrome: title, link state and counts on top; the event ticker below.
 	dim := rgb{110, 116, 136}
-	c.put(1, 0, "◉ graphwatch", thermal(0.85), true)
-	c.put(15, 0, v.title, rgb{210, 214, 228}, true)
-	linkCol := rgb{90, 210, 170}
-	if v.link != "live" {
-		linkCol = rgb{250, 190, 60}
-	}
-	right := fmt.Sprintf("%s · seq %d · %d events", v.link, v.seq, v.events)
-	rightX := w - len([]rune(right)) - 2
-	c.put(rightX, 0, right, linkCol, false)
+	in := chromeIn{title: v.title, link: v.link, seq: v.seq, events: v.events}
 	if v.ask != nil {
 		if items, ok := v.ask.needs.snapshot(); ok {
-			badge := fmt.Sprintf("needs you: %d", len(items))
-			col := rgb{120, 126, 146}
-			if len(items) > 0 {
-				col = rgb{250, 190, 60}
-			}
-			rightX -= len([]rune(badge)) + 3
-			c.put(rightX, 0, badge, col, len(items) > 0)
+			in.badge, in.badgeHot = fmt.Sprintf("needs you: %d", len(items)), len(items) > 0
 		}
 	}
 	// Who serves the plan, from the dispatcher's lease: between the title and
-	// the right-hand side, cut short rather than drawn over them.
+	// the right-hand side, given up before the title is cut.
 	if v.loaded || len(v.nodes) > 0 {
-		dx := 15 + len([]rune(v.title)) + 3
-		c.put(dx, 0, wfClip(dispatcherText(v.lease, wall), rightX-dx-2), dim, false)
+		in.disp = dispatcherText(v.lease, wall)
+	}
+	for _, p := range chromeRow(w, in) {
+		switch p.kind {
+		case chromeBrand:
+			c.put(p.x, 0, p.text, thermal(0.85), true)
+		case chromeTitle:
+			c.put(p.x, 0, p.text, rgb{210, 214, 228}, true)
+		case chromeDisp:
+			c.put(p.x, 0, p.text, dim, false)
+		case chromeLink:
+			linkCol := rgb{90, 210, 170}
+			if v.link != "live" {
+				linkCol = rgb{250, 190, 60}
+			}
+			c.put(p.x, 0, p.text, linkCol, false)
+		case chromeBadge:
+			col := rgb{120, 126, 146}
+			if in.badgeHot {
+				col = rgb{250, 190, 60}
+			}
+			c.put(p.x, 0, p.text, col, in.badgeHot)
+		}
 	}
 	x := 1
 	plain := v.ov == nil

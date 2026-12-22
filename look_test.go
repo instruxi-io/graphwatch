@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -438,5 +439,38 @@ func TestWatchNeedsReadGivesThePictureTheHeldList(t *testing.T) {
 	}
 	if h := v.heldNow(); h[fxHold] != "gate_held" || h[fxCapped] != "over_cap" {
 		t.Errorf("the pane's held list: %v", h)
+	}
+}
+
+// AGENTS.md rule 2: where a server sends no work_state the view says that
+// ready and waiting were worked out here. The tree says it in its first row,
+// so a pane narrower than the whole row still shows the start of the note: the
+// header is cut at the edge, never a whole part dropped.
+func TestTreeDerivedNoteSurvivesNarrowWidths(t *testing.T) {
+	routes := appendixB("lite")
+	routes["/graphs/"+fxGraph+"/timeline"] = appendixBTimeline()
+	routes["/graphs"] = []any{routes["/graphs/"+fxGraph]}
+	f := newFakeAPI(t, routes)
+	header := func(cols string) string {
+		out, errOut, code := runCLI(t, f, "tree", "--no-color", "--cols", cols, fxGraph)
+		if code != 0 {
+			t.Fatalf("tree --cols %s: code %d: %s", cols, code, errOut)
+		}
+		return strings.TrimRight(strings.SplitN(out, "\n", 2)[0], " ")
+	}
+	full := header("300")
+	at := strings.Index(full, "· ready/waiting")
+	if at < 0 {
+		t.Fatalf("the full header does not carry the note:\n%s", full)
+	}
+	for w := 60; w <= 139; w++ {
+		row := header(fmt.Sprint(w))
+		if !strings.HasPrefix(full, row) {
+			t.Fatalf("at %d columns the header is not the full header cut at the edge:\n|%s|\n|%s|", w, row, full)
+		}
+		// Past the note's first words the row has to show them.
+		if w >= len(full[:at])+len("· ready/waiting") && !strings.Contains(row, "· ready/waiting") {
+			t.Errorf("at %d columns the note that states were worked out here is gone:\n|%s|", w, row)
+		}
 	}
 }
