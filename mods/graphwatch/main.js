@@ -790,6 +790,20 @@ export default class GraphWatch extends View {
     ];
   }
 
+  /** The folder that was probably meant, offered after one could not be created. */
+  suggestion(c, t) {
+    if (!c.suggest) return [];
+    return [h_flex().w_full().flex_wrap().gap(8).items_center()
+      .child(div().child(`Did you mean ${c.suggest}?`))
+      .child(this.button("use-suggest", "Use it", t, () => {
+        this.inputs.folder.set_value(c.suggest);
+        if (this.panel.runAsk === c) this.panel.updateRun(this.workers, c.suggest);
+        c.suggest = "";
+        this.panel.runError = "";
+        this.redraw = true;
+      }, false, { small: true }))];
+  }
+
   /** The open question as a dialog over the dimmed view, or null. No key confirms it. */
   renderModal(t) {
     const body = this.panel.confirm ? this.renderConfirm(t) : this.renderAsk(t);
@@ -840,6 +854,7 @@ export default class GraphWatch extends View {
         .child(div().w_full().child(c.sentence))
         .when(Boolean(c.why), (el) => el.child(div().w_full().text_color(t.ansi3).child(c.why)))
         .when(Boolean(p.runError), (el) => el.child(div().w_full().text_color(t.blocked).child(p.runError)))
+        .children(this.suggestion(c, t))
         .child(h_flex().w_full().gap(8)
           .child(this.button("run-no", "Cancel", t, () => p.cancelRun()))
           .child(div().flex_1())
@@ -866,6 +881,7 @@ export default class GraphWatch extends View {
       }
       if (c.why) out.child(div().w_full().text_color(t.ansi3).child(c.why));
       if (p.runError) out.child(div().w_full().text_color(t.blocked).child(p.runError));
+      out.children(this.suggestion(c, t));
       const busy = p.runBusy === "epoch" || p.runBusy === "start";
       const row = h_flex().w_full().flex_wrap().gap(8)
         .child(this.button("epoch-no", "Cancel", t, () => p.cancelRun()))
