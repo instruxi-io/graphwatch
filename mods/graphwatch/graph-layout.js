@@ -260,3 +260,23 @@ export function focusRow(plan) {
     row.some((b) => ["running", "ready", "decide"].includes(b.node.state)));
   return Math.max(i, 0);
 }
+
+// The step an arrow goes to: along its layer, or to the nearest one above or
+// below. With none selected, where the plan opens: the first layer with work.
+export function stepTo(plan, selected, key) {
+  if (!plan?.rows.length || !["up", "down", "left", "right"].includes(key)) return null;
+  const box = plan.at.get(selected);
+  if (!box) {
+    const row = plan.rows[focusRow(plan)];
+    const busy = row.find((b) => ["running", "ready", "decide"].includes(b.node.state));
+    return (busy ?? row[Math.floor(row.length / 2)]).node.id;
+  }
+  const row = plan.rows[box.row];
+  if (key === "left" || key === "right") {
+    return (row[row.indexOf(box) + (key === "left" ? -1 : 1)] ?? box).node.id;
+  }
+  const next = plan.rows[box.row + (key === "up" ? -1 : 1)];
+  if (!next) return box.node.id;
+  const middle = (b) => b.x + b.w / 2;
+  return next.reduce((best, b) => (Math.abs(middle(b) - middle(box)) < Math.abs(middle(best) - middle(box)) ? b : best)).node.id;
+}

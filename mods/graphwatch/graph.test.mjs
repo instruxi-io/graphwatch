@@ -53,7 +53,7 @@ registerHooks({
 const { PlanGraph } = await import("./graph.js");
 
 let notified = 0;
-const cx = { notify() { notified++; }, timer: { every: (_ms, run) => timers.push(run) } };
+const cx = { notify() { notified++; }, focus_handle: () => ({ focus() {}, is_focused: () => true }), timer: { every: (_ms, run) => timers.push(run) } };
 const walk = (el, out = []) => (out.push(el), el.children_.forEach((c) => walk(c, out)), out);
 const find = (view, id) => walk(view.render(cx)).find((e) => e.id_ === id);
 const words = (view) => walk(view.render(cx)).flatMap((e) => e.text);

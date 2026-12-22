@@ -17,7 +17,7 @@ import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { theme, settings } from "herdr";
 import {
   ZOOM, FOLDED_MARK, MAX_STEPS, zoomed, layout, visible, toShow, afterZoom, detail, focusRow,
-  headerCounts, stateLook, needsWord, nodeName, onTheme, isLight, minZoom, NEAR,
+  headerCounts, stateLook, needsWord, nodeName, onTheme, isLight, minZoom, NEAR, stepTo,
 } from "./graph-layout.js";
 
 const titled = (node) => node.title && node.title !== nodeName(node)
@@ -56,6 +56,8 @@ export class PlanGraph extends View {
     this.drawn = { x: 0, y: 0 };
     this.scroll = ScrollHandle.new();
     this.side = ScrollHandle.new();
+    this.keys = cx.focus_handle();
+    this.tookKeys = false;
     this.take(props);
     // A scroll, by wheel or by bar, runs none of this script, so it is watched.
     cx.timer.every(FOLLOW_MS, (cx) => this.follow(cx));
@@ -139,6 +141,11 @@ export class PlanGraph extends View {
   }
 
   follow(cx) {
+    // Once drawn, the drawing takes the keyboard, so the arrows work without a click.
+    if (!this.tookKeys && this.width && this.laid) {
+      this.tookKeys = true;
+      this.keys.focus();
+    }
     this.jump = null;
     if (!this.laid || !this.partial) return;
     const at = this.scroll.offset();
@@ -170,9 +177,22 @@ export class PlanGraph extends View {
     cx.notify();
   }
 
+  onKey(e, cx) {
+    const m = e.modifiers;
+    if (m?.control || m?.alt || m?.platform || m?.shift) return;
+    if (e.key === "escape" && this.selected) {
+      this.select(null, cx);
+    } else {
+      const id = stepTo(this.laid, this.selected, e.key);
+      if (!id) return;
+      if (id !== this.selected) this.select(id, cx);
+    }
+    cx.stop_propagation();
+  }
+
   render(_cx) {
     const t = theme();
-    const root = v_flex().id("plan-graph").size_full().bg(t.surface).text_color(t.foreground).text_size(12)
+    const root = v_flex().id("plan-graph").track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, cx)).size_full().bg(t.surface).text_color(t.foreground).text_size(12)
       .on_size_change((size, cx) => {
         const zoom = settings()?.zoom || 1;
         const width = Math.round(size.width / zoom), height = Math.round(size.height / zoom);
