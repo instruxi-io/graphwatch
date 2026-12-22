@@ -19,6 +19,9 @@ import {
   ZOOM, FOLDED_MARK, MAX_STEPS, zoomed, layout, visible, toShow, afterZoom, detail, focusRow,
   headerCounts, stateLook, needsWord, nodeName, onTheme, isLight, minZoom, NEAR, stepTo,
 } from "./graph-layout.js";
+import {
+  VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
+} from "./graph-views.js";
 
 const titled = (node) => node.title && node.title !== nodeName(node)
   ? `${nodeName(node)}: ${node.title}` : nodeName(node);
@@ -27,6 +30,7 @@ const SIDE = 280;
 // whatever the size of the plan. Scrolling past half of that draws again.
 const FOLLOW_MS = 80;
 const LISTED = 40;
+const MAX_DOTS = 500;
 const MARK_FONT = "JetBrains Mono";
 const EDGE = {
   feeding: { color: "#fcba1e", light: "#b98200", width: 2 },
@@ -35,7 +39,7 @@ const EDGE = {
   idle: { color: "#4a4d64", light: "#c3c6d2", width: 1.5 },
 };
 
-// The snapshot and its layout, kept off the view. Before an update the app copies
+// The snapshot, the timeline and the layout, kept off the view. Before an update the app copies
 // everything reachable from a nested view's properties and gives up past 10,000
 // objects, which a plan of a few hundred steps is.
 const held = new WeakMap();
@@ -43,9 +47,13 @@ const held = new WeakMap();
 export class PlanGraph extends View {
   get snapshot() { return held.get(this).snapshot; }
   get laid() { return held.get(this).laid; }
+  get timeline() { return held.get(this).timeline; }
 
   init(props, cx) {
-    held.set(this, { snapshot: null, laid: null });
+    held.set(this, { snapshot: null, laid: null, timeline: null });
+    this.mode = "layers";
+    this.cursor = 0;
+    this.timelineError = "";
     this.selected = null;
     this.width = 0;
     this.height = 0;
@@ -70,11 +78,17 @@ export class PlanGraph extends View {
   take(props) {
     const snapshot = props?.snapshot ?? null;
     this.onSelect = props?.onSelect ?? null;
+    this.onView = props?.onView ?? null;
+    if (props?.view) this.mode = viewId(props.view);
+    const had = this.timeline && this.laid?.list;
+    this.timelineError = props?.timelineError ?? "";
     const was = this.selected;
     const key = snapshot ? `${snapshot.graph?.id}@${snapshot.epoch}` : null;
     held.get(this).snapshot = snapshot;
     const other = key !== this.key;
     this.key = key;
+    // Another plan's history is not this one's.
+    held.get(this).timeline = props?.timeline ?? (other ? null : this.timeline);
     // Another plan or epoch starts afresh. A refresh of the same one keeps the
     // scroll, and the selection for as long as its step is there.
     if (other || !snapshot?.nodes?.some((n) => n.id === this.selected)) this.selected = null;
@@ -85,6 +99,11 @@ export class PlanGraph extends View {
       this.opening = !!snapshot;
       this.reveal();
     }
+    // A list view whose timeline has just arrived opens now.
+    if (!had && this.laid?.list && !other) {
+      this.opening = true;
+      this.reveal();
+    }
     // A step the panel was asked to show is selected and gone to, once.
     const focus = props?.focus;
     const go = focus && focus.at !== this.focused && snapshot?.nodes?.some((n) => n.id === focus.id);
@@ -93,7 +112,7 @@ export class PlanGraph extends View {
       this.selected = focus.id;
       this.build();
       const box = this.laid?.at.get(focus.id);
-      if (box && this.width && !this.opening) this.goTo(toShow(box, this.laid, this.view()));
+      if (box && this.width && !this.opening) this.goTo(this.showing(box));
     }
     // The selected step went: folded, deleted, or another plan.
     if (was !== this.selected) this.onSelect?.(this.selected);
@@ -106,9 +125,33 @@ export class PlanGraph extends View {
     const room = this.width ? Math.max(0, this.width - side - 2) : 0;
     const draws = this.snapshot && count <= MAX_STEPS;
     // The zoom asked for, unless this plan in this window cannot go that far out.
-    this.floor = draws ? minZoom(this.snapshot, this.view()) : ZOOM.min;
+    this.floor = draws && this.mode === "layers" ? minZoom(this.snapshot, this.view()) : ZOOM.min;
     this.scale = Math.max(this.zoom, this.floor);
-    held.get(this).laid = draws ? layout(this.snapshot, room, this.scale) : null;
+    held.get(this).laid = !draws ? null
+      : this.mode === "layers" ? layout(this.snapshot, room, this.scale)
+        : layoutFor(this.mode, this.snapshot, this.timeline, this.view(), this.scale);
+  }
+
+  // Where to scroll to have a box in sight. Only Layers moves the picture about:
+  // a list scrolls no further than it must, and Mycelium is all in view.
+  showing(box) {
+    if (this.mode === "layers") return toShow(box, this.laid, this.view());
+    if (this.mode === "mycelium") return { x: 0, y: 0 };
+    const at = this.jump ?? this.scroll.offset();
+    if (box.y === null) return { x: 0, y: at.y };
+    return intoView(box.y, box.h, at, this.view(), this.laid);
+  }
+
+  setView(id, cx) {
+    if (id === this.mode) return;
+    this.mode = id;
+    this.want = null;
+    this.jump = null;
+    this.build();
+    this.opening = true;
+    this.reveal();
+    this.onView?.(id);
+    cx.notify();
   }
 
   // The size of the scroll area.
@@ -126,7 +169,7 @@ export class PlanGraph extends View {
   goTo(at) {
     this.want = at;
     this.jump = at;
-    this.scroll.scroll_to_item(this.laid.rows.length + 1);
+    this.scroll.scroll_to_item(this.mode === "layers" ? this.laid.rows.length + 1 : 1);
   }
 
   // Once there is a width to lay out in: the first layer with work, and the
@@ -134,10 +177,19 @@ export class PlanGraph extends View {
   reveal() {
     if (!this.opening || !this.width || !this.laid) return;
     this.opening = false;
+    // The other views open at their top, unless a step is asked for.
+    if (this.mode !== "layers") {
+      const chosen = this.laid.at.get(this.selected);
+      this.cursor = this.laid.list ? chosen?.row ?? 0 : 0;
+      this.jump = { x: 0, y: 0 };
+      this.goTo(chosen && chosen.y !== null && this.mode !== "mycelium"
+        ? intoView(chosen.y, chosen.h, { x: 0, y: 0 }, this.view(), this.laid) : { x: 0, y: 0 });
+      return;
+    }
     const row = this.laid.rows[focusRow(this.laid)] ?? [];
     const busy = row.find((box) => ["running", "ready", "decide"].includes(box.node.state));
     const box = this.laid.at.get(this.selected) ?? busy ?? row[Math.floor(row.length / 2)];
-    if (box) this.goTo(toShow(box, this.laid, this.view()));
+    if (box) this.goTo(this.showing(box));
   }
 
   follow(cx) {
@@ -154,11 +206,12 @@ export class PlanGraph extends View {
 
   setZoom(by, cx) {
     const zoom = zoomed(this.scale, by);
-    if (zoom === this.scale || zoom < this.floor || !this.laid) return;
+    if (zoom === this.scale || zoom < this.floor || !this.laid || this.mode === "mycelium" || this.laid.list) return;
     const from = this.laid, at = this.jump ?? this.scroll.offset();
     this.zoom = zoom;
     this.build();
-    this.goTo(afterZoom(at, this.view(), from, this.laid));
+    this.goTo(this.mode === "layers" ? afterZoom(at, this.view(), from, this.laid)
+      : intoView(at.y * this.laid.size.rowH / from.size.rowH, 0, { x: 0, y: 0 }, { h: 0 }, this.laid));
     cx.notify();
   }
 
@@ -169,10 +222,10 @@ export class PlanGraph extends View {
     this.onSelect?.(id);
     this.build();
     const box = id && this.laid?.at.get(id);
-    if (box) {
+    if (box && box.y !== null) {
       const view = this.view();
-      const seen = box.x >= at.x && box.x + box.w <= at.x + view.w && box.y >= at.y && box.y + box.h <= at.y + view.h;
-      if (!seen) this.goTo(toShow(box, this.laid, view));
+      const across = this.mode !== "layers" || (box.x >= at.x && box.x + box.w <= at.x + view.w);
+      if (this.mode !== "mycelium" && !(across && box.y >= at.y && box.y + box.h <= at.y + view.h)) this.goTo(this.showing(box));
     }
     cx.notify();
   }
@@ -182,12 +235,32 @@ export class PlanGraph extends View {
     if (m?.control || m?.alt || m?.platform || m?.shift) return;
     if (e.key === "escape" && this.selected) {
       this.select(null, cx);
+    } else if (this.laid?.list) {
+      if (!this.walk(e.key, cx)) return;
     } else {
       const id = stepTo(this.laid, this.selected, e.key);
       if (!id) return;
       if (id !== this.selected) this.select(id, cx);
     }
     cx.stop_propagation();
+  }
+
+  // Up and down a list's lines. A line's step is selected, and may have others.
+  walk(key, cx) {
+    const list = this.laid.list;
+    if (!list.length || (key !== "up" && key !== "down")) return false;
+    const on = this.selected && list[this.cursor]?.target?.id === this.selected;
+    this.cursor = !on ? Math.min(this.cursor, list.length - 1)
+      : Math.max(0, Math.min(list.length - 1, this.cursor + (key === "up" ? -1 : 1)));
+    const entry = list[this.cursor];
+    const at = this.jump ?? this.scroll.offset();
+    if (entry.target && entry.target.id !== this.selected) this.select(entry.target.id, cx);
+    const view = this.view();
+    if (entry.y < at.y || entry.y + this.laid.size.rowH > at.y + view.h) {
+      this.goTo(intoView(entry.y, this.laid.size.rowH, at, view, this.laid));
+    }
+    cx.notify();
+    return true;
   }
 
   render(_cx) {
@@ -207,6 +280,10 @@ export class PlanGraph extends View {
     if (!this.snapshot) return root.p(12).child(div().text_color(t.muted).child("No plan to draw yet."));
     const light = isLight(t.surface);
     const plan = this.laid;
+    if (!plan && this.snapshot.nodes.length <= MAX_STEPS) {
+      return root.child(this.header(t, light)).child(div().p(12).text_color(t.muted)
+        .child(this.timelineError ? `The plan's timeline could not be read: ${this.timelineError}` : "Reading the plan's timeline…"));
+    }
     if (!plan) {
       return root.child(this.header(t, light)).child(v_flex().p(12).gap(6)
         .child(div().child(`${this.snapshot.nodes.length} steps are too many to draw here (the limit is ${MAX_STEPS}).`))
@@ -215,7 +292,7 @@ export class PlanGraph extends View {
     }
     const chosen = this.selected ? detail(this.snapshot, plan, this.selected) : null;
     const body = h_flex().flex_1().min_h(0).w_full().items_stretch()
-      .child(this.canvas(plan, t, light));
+      .child(this.mode === "layers" ? this.canvas(plan, t, light) : this.other(plan, t, light));
     return root
       .child(this.header(t, light))
       .child(chosen ? body.child(this.detailArea(chosen, t, light)) : body);
@@ -234,14 +311,22 @@ export class PlanGraph extends View {
     const step = (id, label, by) => div().id(id).px(7).rounded(4).border(1).border_color(t.border).cursor_pointer()
       .text_color(zoomed(this.scale, by) === this.scale || zoomed(this.scale, by) < this.floor ? t.dim : t.foreground)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.setZoom(by, cx)).child(label);
-    title.child(h_flex().gap(4).items_center()
+    if (this.mode === "layers" || this.mode === "branch") title.child(h_flex().gap(4).items_center()
       .child(step("zoom-out", "−", -ZOOM.step))
       .child(div().text_color(t.dim).child(`${Math.round(this.scale * 100)}%`))
       .child(step("zoom-in", "+", ZOOM.step)));
     title.child(div().font_semibold().text_color(waiting ? onTheme("#fabe3c", light) : t.dim)
       .child(`needs you: ${waiting}`));
+    const views = h_flex().gap(4).flex_wrap().children(VIEWS.map((v) => div().id(`view-${v.id}`)
+      .px(9).py(2).rounded(4).border(1).cursor_pointer()
+      .border_color(v.id === this.mode ? t.accent : t.border)
+      .text_color(v.id === this.mode ? t.foreground : t.muted)
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => this.setView(v.id, cx))
+      .child(v.label)));
     return v_flex().w_full().px(12).py(8).gap(5).border_b(1).border_color(t.border)
       .child(title)
+      .child(views)
       .child(h_flex().flex_wrap().gap(12).children(counts));
   }
 
@@ -264,6 +349,189 @@ export class PlanGraph extends View {
     return div().flex_1().min_w(0).min_h(0).relative().overflow_hidden()
       .child(area)
       .child(Scrollbar.new("graph-scroll").absolute().inset_0());
+  }
+
+  // The views besides Layers: one box the size of the plan holding what is in
+  // sight, then the marker goTo() asks for. Mycelium is the size of the view and
+  // does not scroll.
+  other(plan, t, light) {
+    const fixed = this.mode === "mycelium";
+    const at = fixed ? { x: 0, y: 0 } : this.jump ?? this.scroll.offset();
+    const view = this.view();
+    const near = seen(plan, { y: at.y - NEAR, h: view.h + 2 * NEAR });
+    this.drawn = { x: at.x, y: at.y };
+    this.partial = !fixed && plan.height > view.h;
+    const content = div().relative().flex_shrink_0().w(plan.width).h(plan.height);
+    if (this.mode === "branch") this.branch(content, plan, near, t, light);
+    else if (this.mode === "mycelium") this.mycelium(content, plan, near, t, light);
+    else if (this.mode === "waterfall") this.waterfall(content, plan, near, t, light);
+    else this.activity(content, plan, near, t, light);
+    const area = v_flex().id("graph-scroll").size_full().relative().items_start()
+      .track_scroll(this.scroll);
+    if (fixed) area.overflow_hidden(); else area.overflow_scroll();
+    area.child(content).child(this.around(plan, view));
+    const box = div().flex_1().min_w(0).min_h(0).relative().overflow_hidden().child(area);
+    return fixed ? box : box.child(Scrollbar.new("graph-scroll").absolute().inset_0());
+  }
+
+  // One path for the lines of a colour. A segment is straight, a curve between
+  // two heights, or a curve with its two controls.
+  stroke(plan, list, color, width, dash) {
+    let path = PathBuilder.stroke(width);
+    if (dash) path = path.dash_array(dash);
+    for (const line of list) {
+      for (const [x0, y0, x1, y1, ax, ay, bx, by] of line.segs) {
+        path = path.move_to(x0, y0);
+        if (ax !== undefined) path = path.cubic_bezier_to(x1, y1, ax, ay, bx, by);
+        else if (x0 === x1) path = path.line_to(x1, y1);
+        else path = path.cubic_bezier_to(x1, y1, x0, (y0 + y1) / 2, x1, (y0 + y1) / 2);
+      }
+    }
+    return window.paint_path(path.build(), Background.solid(color))
+      .absolute().top(0).left(0).w(plan.width).h(plan.height);
+  }
+
+  mark(node, size, color) {
+    const mark = div().font_family(MARK_FONT).text_size(size).text_color(color)
+      .child(node.folded ? FOLDED_MARK : stateLook(node.state).mark);
+    if (node.state === "running") mark.id(`mark-${node.id}`).loop("opacity", { from: 0.35, to: 1, period: 1400 });
+    return mark;
+  }
+
+  branch(content, plan, near, t, light) {
+    const z = this.scale;
+    for (let c = 0; c < LANE_COLORS.length; c++) {
+      const list = near.lines.filter((l) => l.color === c);
+      if (list.length) content.child(this.stroke(plan, list, onTheme(LANE_COLORS[c], light), 1.5));
+    }
+    for (const box of near.rows) {
+      const { node } = box;
+      const look = stateLook(node.folded ? "done" : node.state);
+      const selected = node.id === this.selected;
+      const color = onTheme(look.color, light);
+      const row = div().id(`step-${node.id}`).absolute().left(0).top(box.y).w(plan.width).h(box.h)
+        .cursor_pointer().text_size(Math.max(8, 12 * z))
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
+        .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`);
+      if (selected) row.bg(t.selected);
+      row.child(h_flex().absolute().left(box.dot - 6 * z).top(0).h(box.h).items_center()
+        .child(this.mark(node, Math.max(9, 14 * z), color)));
+      const words = h_flex().absolute().left(box.text).top(0).h(box.h).w(Math.max(1, plan.width - box.text - 10))
+        .gap(8).items_center()
+        .child(div().min_w(0).truncate().text_color(node.state === "waiting" ? t.muted : t.foreground).child(nodeName(node)))
+        .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(node.title && node.title !== nodeName(node) ? node.title : ""))
+        .child(div().flex_shrink_0().text_color(color).child(node.folded ? "done, folded" : look.label));
+      if (box.hidden) words.child(div().flex_shrink_0().text_color(t.dim).child(`+${box.hidden} not drawn`));
+      content.child(row.child(words));
+    }
+  }
+
+  // Past MAX_DOTS the steps are painted rather than built, one path a colour: the
+  // arrows still move among them, and the chosen one is drawn over the rest.
+  mycelium(content, plan, near, t, light) {
+    const dot = plan.size.dot, k = plan.scale;
+    if (plan.rings.length) content.child(this.stroke(plan, plan.rings, t.border, 1));
+    for (const [kind, look] of Object.entries(EDGE)) {
+      const list = near.lines.filter((l) => l.kind === kind);
+      if (list.length) content.child(this.stroke(plan, list, light ? look.light : look.color, look.width, look.dash));
+    }
+    const mine = near.lines.filter((l) => l.from === this.selected || l.to === this.selected);
+    if (mine.length) content.child(this.stroke(plan, mine, t.accent, 2.5));
+    let boxes = near.rows;
+    if (boxes.length > MAX_DOTS) {
+      const colors = new Map();
+      for (const box of boxes) {
+        const color = onTheme(stateLook(box.node.folded ? "done" : box.node.state).color, light);
+        (colors.get(color) ?? colors.set(color, []).get(color)).push({ segs: [[box.px - 2, box.py, box.px + 2, box.py]] });
+      }
+      for (const [color, list] of colors) content.child(this.stroke(plan, list, color, 4));
+      boxes = boxes.filter((b) => b.node.id === this.selected);
+    }
+    for (const box of boxes) {
+      const { node } = box;
+      const look = stateLook(node.folded ? "done" : node.state);
+      const color = onTheme(look.color, light);
+      const selected = node.id === this.selected;
+      const quiet = node.state === "waiting" || node.state === "done";
+      const ring = h_flex().w(dot).h(dot).rounded(dot / 2).items_center().justify_center()
+        .border(selected ? 2 : 1).border_color(selected ? t.accent : quiet ? t.border : color)
+        .bg(selected ? t.selected : t.raised);
+      // A dot too small for a mark is filled with its colour instead.
+      if (dot < 12) ring.bg(color);
+      else ring.child(this.mark(node, Math.max(8, 13 * k), color));
+      const step = v_flex().id(`step-${node.id}`).absolute().left(box.x).top(box.y).w(box.w)
+        .items_center().gap(2).cursor_pointer()
+        .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`)
+        .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
+        .child(ring);
+      if (k >= LABELS_FROM) {
+        step.child(div().max_w(box.w).truncate().text_size(Math.max(8, 11 * k))
+          .text_color(node.state === "waiting" ? t.muted : t.foreground).child(nodeName(node)));
+      }
+      content.child(step);
+    }
+  }
+
+  // A line of a list view, which selects its step.
+  line(entry, plan, id, t) {
+    const target = entry.target?.id;
+    const row = div().id(id).absolute().left(0).top(entry.y).w(plan.width).h(plan.size.rowH)
+      .hover((s) => s.bg(t.hover));
+    if (target) {
+      row.cursor_pointer().on_click((_e, cx) => {
+        this.cursor = entry.index;
+        this.select(target === this.selected ? null : target, cx);
+      });
+      if (target === this.selected) row.bg(t.selected);
+    }
+    return row;
+  }
+
+  waterfall(content, plan, near, t, light) {
+    const { label, bar } = plan.cols;
+    const left = label + 8;
+    const legend = h_flex().absolute().left(8).top(6).gap(12).items_center()
+      .children(Object.values(SEGMENT_LOOK).map((l) => h_flex().gap(4).items_center()
+        .child(div().w(9).h(9).rounded(2).bg(onTheme(l.color, light)))
+        .child(div().text_color(t.muted).child(l.label))));
+    if (plan.gaps.length) legend.child(div().text_color(t.dim).child("| idle time folded"));
+    content.child(legend);
+    for (const gap of plan.gaps) {
+      content.child(div().absolute().left(left + gap.x + gap.w / 2).top(plan.size.pad).w(1)
+        .h(plan.height - plan.size.pad).bg(t.border));
+    }
+    for (const entry of near.rows) {
+      const node = entry.target;
+      const look = stateLook(entry.state);
+      const row = this.line(entry, plan, `bar-${entry.id}`, t);
+      row.child(h_flex().absolute().left(8).top(0).w(label - 8).h(plan.size.rowH).gap(6).items_center()
+        .child(div().font_family(MARK_FONT).text_color(onTheme(look.color, light)).child(node?.folded ? FOLDED_MARK : look.mark))
+        .child(div().min_w(0).truncate().text_color(entry.critical ? t.foreground : t.muted)
+          .child(entry.critical ? `${entry.key} ★` : entry.key)));
+      for (const b of entry.bars) {
+        row.child(div().absolute().left(left + b.x).top(b.kind === "queued" ? 10 : 6)
+          .w(Math.max(2, Math.min(b.w, bar - b.x))).h(b.kind === "queued" ? 4 : 12).rounded(2)
+          .bg(onTheme(SEGMENT_LOOK[b.kind].color, light)));
+      }
+      row.child(div().absolute().left(left + bar + 8).top(4).text_color(t.dim).child(entry.time));
+      content.child(row);
+    }
+  }
+
+  activity(content, plan, near, t, light) {
+    if (!plan.list.length) content.child(div().absolute().left(12).top(10).text_color(t.muted).child("Nothing has run in this plan yet."));
+    for (const entry of near.rows) {
+      const row = this.line(entry, plan, `log-${entry.index}`, t);
+      const older = plan.older && entry.index === plan.list.length - 1;
+      row.child(h_flex().w_full().h_full().px(10).gap(10).items_center()
+        .child(div().flex_shrink_0().font_family(MARK_FONT).text_color(t.dim).child(clock(entry.when)))
+        .child(div().flex_shrink_0().w(8).h(8).rounded(4).bg(onTheme(SEGMENT_LOOK[entry.kind].color, light)))
+        .child(div().flex_shrink_0().w(180).truncate().child(entry.key))
+        .child(div().min_w(0).truncate().text_color(t.muted)
+          .child(older ? `${entry.what} (${plan.older} older lines not shown)` : entry.what)));
+      content.child(row);
+    }
   }
 
   // The unseen child goTo() asks for.

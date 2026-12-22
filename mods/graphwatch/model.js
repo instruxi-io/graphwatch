@@ -98,6 +98,7 @@ export const graphsArgs = (flags) => ["graphs", "--json", ...flags];
 export const inboxArgs = (graph, flags) => ["inbox", word(graph), "--json", ...flags];
 export const nodesArgs = (graph, flags) => ["nodes", word(graph), "--json", ...flags];
 export const snapshotArgs = (graph, flags) => ["snapshot", word(graph), "--json", ...flags];
+export const timelineArgs = (graph, flags) => ["waterfall", word(graph), "--json", ...flags];
 /** What a graph tab is known by: the graph and the endpoint it was opened for. */
 export const tabKey = (t) => JSON.stringify([t.endpoint, t.base, t.keyFile, t.graph]);
 export const watchArgv = (bin, graph, flags) => [bin, "--graph", word(graph), ...flags];

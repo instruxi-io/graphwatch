@@ -89,13 +89,27 @@ passes the key to the dispatcher; the mod itself never reads it.
 
 ## The graph tab
 
-**Open** shows the chosen plan drawn natively in a tab of its own: top to
-bottom, prerequisites above, with `graphwatch`'s marks and colours. It needs a
+**Open** shows the chosen plan drawn natively in a tab of its own, with
+`graphwatch`'s marks and colours. It needs a
 `graphwatch` with the `snapshot` command; v0.13.2 and older have none. There
 **Open** says so and opens nothing, and **Terminal view** and the rest of the
 panel work as before.
 
 ![The graph tab](../pictures/graph.png)
+
+The buttons under the plan's name switch the view; the choice is remembered.
+
+| View | What it draws |
+| --- | --- |
+| **Layers** | boxes and links, top to bottom, prerequisites above |
+| **Branch** | a line a step with coloured rails, as `git log --graph` does; it starts at the top left and only scrolls |
+| **Waterfall** | when each step was queued, worked and waiting; idle time is folded |
+| **Mycelium** | the whole plan as a circle, first steps in the middle, always fitted to the tab; above 500 steps the dots are drawn but not clickable |
+| **Activity** | runs starting and ending, newest first (the last 1000) |
+
+Activity is made from the run history in the plan's timeline; it is not the
+live event stream. Waterfall and Activity read `graphwatch waterfall` as well.
+Zoom is for Layers and Branch.
 
 Click a step for its details at the side. What it needs from you appears under
 the drawing as the same card the panel shows, with the same confirm and the same
@@ -158,5 +172,5 @@ node --test "mods/**/*.test.js" "mods/**/*.test.mjs"
 herdr-app check mods/graphwatch   # draws sample data, runs nothing
 ```
 
-`model.js`, `lite.js`, `run.js` and `panel.js` hold what can be tested without the app;
-`main.js` is the view.
+`model.js`, `lite.js`, `run.js`, `panel.js`, `graph-layout.js` and `graph-views.js`
+hold what can be tested without the app; `main.js` and `graph.js` draw.

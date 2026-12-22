@@ -12,6 +12,7 @@ import {
 import { Panel } from "./panel.js";
 import { POLL_MS, itemView, stepCounts, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
 import { PlanGraph } from "./graph.js";
+import { viewId, wantsTimeline } from "./graph-views.js";
 import { itemsFor } from "./graph-layout.js";
 import { sample, sampleGraph } from "./sample.js";
 
@@ -22,6 +23,7 @@ const TABS = "graphwatch.tabs"; // the graph tab of each endpoint and graph
 const FOCUS = "graphwatch.focus"; // the step a graph tab is asked to show
 const FOCUS_MS = 120000; // a tab opened this soon after the press still goes to it
 const FOLDER = "graphwatch.folder"; // where workers work
+const VIEW = "graphwatch.view"; // how a graph tab draws
 const RETRY_MS = 250;
 
 export default class GraphWatch extends View {
@@ -87,7 +89,20 @@ export default class GraphWatch extends View {
       if (this.panel.confirm) this.panel.cancel();
       this.redraw = true;
     };
-    if (this.pinned) this.graph = cx.new(PlanGraph, { snapshot: null, onSelect: this.onStep });
+    this.mode = viewId(checking() ? "layers" : shared(VIEW));
+    this.panel.wantsTimeline = !!this.pinned && wantsTimeline(this.mode);
+    // Told by the drawing which view was picked; the clock reads and redraws.
+    this.onView = (id) => {
+      this.mode = id;
+      setShared(VIEW, id);
+      this.panel.wantsTimeline = wantsTimeline(id);
+      if (this.panel.wantsTimeline) {
+        this.panel.nextAt = 0;
+        this.last = 0;
+      }
+      this.redraw = true;
+    };
+    if (this.pinned) this.graph = cx.new(PlanGraph, { snapshot: null, onSelect: this.onStep, onView: this.onView, view: this.mode });
     if (checking()) {
       if (this.pinned) this.graph.set_props({ snapshot: sampleGraph(this.panel), onSelect: this.onStep });
       else sample(this.panel);
@@ -107,7 +122,12 @@ export default class GraphWatch extends View {
     this.timers = this.timers.filter((t) => (t.at > now ? true : (t.done(), false)));
     const where = { window: window(), overlay: props()?.overlay, panes: panes(), spaces: spaces() };
     // Looked for again if this copy's pane was moved to another tab.
-    if (!this.tab || !where.panes.some((p) => p.mod === "graphwatch" && p.tab === this.tab)) this.tab = ownTab(where);
+    // A graph tab knows its own by name: after a reload the tab on screen may be
+    // another plan's, and this copy would then stop reading while on show.
+    const named = this.pinned && where.spaces.flatMap((s) => s.tabs ?? [])
+      .find((t) => isGraphTab(t.id, this.pinned.name, where.spaces, where.panes))?.id;
+    if (named) this.tab = named;
+    else if (!this.tab || !where.panes.some((p) => p.mod === "graphwatch" && p.tab === this.tab)) this.tab = ownTab(where);
     const visible = shown({ ...where, tab: this.tab });
     this.claimTab(where);
     // The dialog takes the keyboard when it opens, once it has been drawn.
@@ -163,11 +183,16 @@ export default class GraphWatch extends View {
     this.redraw = false;
     this.makeInputs();
     const read = this.pinned && this.panel.snapshot();
-    if (read && (read.text !== this.drawnText || this.focus)) {
-      this.drawnText = read.text;
+    const history = this.pinned ? this.panel.timeline() : null;
+    const drawn = read && `${read.text}\u0000${history?.text ?? ""}\u0000${history?.error ?? ""}`;
+    if (read && (drawn !== this.drawnText || this.focus)) {
+      this.drawnText = drawn;
       const focus = this.focus ? this.focusStep(read.data) : null;
       this.focus = null;
-      this.graph.set_props({ snapshot: read.data, onSelect: this.onStep, focus });
+      this.graph.set_props({
+        snapshot: read.data, onSelect: this.onStep, onView: this.onView, view: this.mode, focus,
+        timeline: history?.data ?? null, timelineError: history?.error ?? "",
+      });
     }
     cx.notify();
   }
