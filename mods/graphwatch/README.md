@@ -42,7 +42,9 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
 - **Open** draws the plan natively in a tab of its own (below). **Terminal
   view** starts `graphwatch --graph <id>` in a terminal on this computer.
   With no space open on this computer, these and **Show in plan** make one.
-- It reads only while it can be seen, and only some needs-you lists per pass:
+- A new dialog or graph tab reads once however hidden the window is; after that
+  it reads only while it can be seen (a covered or minimised window counts as
+  unseen), and only some needs-you lists per pass:
   12 at a time until all have been read once (about half a minute for 100
   graphs), then 4, so with many graphs a count can be over a minute old.
 
@@ -80,7 +82,7 @@ dialog is closed. It needs a Graph Watch Lite that has `gwlite plan` (newer than
 0.1.21); an older one says so.
 
 **Import file** files a plan document with `gwlite import`: type its path or pick
-the file. A plan document is JSON with a `name` and `nodes` (`key`, `type`,
+the file. A plan document is JSON with a `name`, a `slug` and `nodes` (`key`, `type`,
 `title`, `requires`). It lands at the top level (move it into a folder in the Lite
 app) and nothing is run.
 

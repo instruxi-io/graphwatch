@@ -123,6 +123,10 @@ test("a panel nobody can see is not read", () => {
   const spaces = [{ active: true, tabs: [{ id: "t1", active: true }, { id: "t2" }] }];
   const pane = (tab) => [{ mod: "graphwatch", tab }];
   assert.equal(m.shown({ window: { visible: false }, panes: [], spaces }), false);
+  // A hidden window still gets its first read, and no more until it is seen.
+  assert.equal(m.mayRead(false, false), true);
+  assert.equal(m.mayRead(false, true), false);
+  assert.equal(m.mayRead(true, true), true);
   assert.equal(m.shown({ window: null, panes: pane("t2"), spaces }), false);
   assert.equal(m.shown({ window: null, panes: pane("t1"), spaces }), true);
   assert.equal(m.shown({ window: null, overlay: "o", panes: pane("t2"), spaces }), true);
