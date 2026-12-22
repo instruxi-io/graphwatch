@@ -25,6 +25,10 @@ export function endpointError({ name, base, keyFile }) {
   }
   const key = String(keyFile ?? "").trim();
   if (key && !/^(\/|~\/)/.test(key)) return "The key file must be an absolute path (or start with ~/).";
+  const url = String(base).trim();
+  if (key && /^http:/i.test(url) && !/^http:\/\/(127(\.\d+){3}|localhost|\[::1\])(:\d+)?(\/|$)/i.test(url)) {
+    return "A key file needs https:// unless the server is on this computer.";
+  }
   return "";
 }
 
@@ -35,13 +39,23 @@ export function newEndpoint(saved, { name, base, keyFile }) {
   return { id: `e${n}`, name: name.trim(), kind: "url", base: base.trim().replace(/\/+$/, ""), keyFile: String(keyFile ?? "").trim() };
 }
 
-/** The port of a loopback http URL, else null. */
+/** The port of an http URL on 127.0.0.1, else null. Lite listens there; "localhost" and ::1 may be someone else. */
 export function loopbackPort(url) {
-  const m = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?(\/|$)/i.exec(String(url ?? ""));
-  return m ? Number(m[2] || 80) : null;
+  const m = /^http:\/\/127\.0\.0\.1(?::(\d+))?(\/|$)/i.exec(String(url ?? ""));
+  return m ? Number(m[1] || 80) : null;
 }
 
 const expand = (path, userHome) => (path.startsWith("~/") ? `${userHome}/${path.slice(2)}` : path);
+
+/** An absolute path without "//", "." or "..", so one file has one spelling. */
+function normal(path) {
+  const parts = [];
+  for (const part of path.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return `/${parts.join("/")}`;
+}
 
 /**
  * The graphwatch flags for an endpoint, or why it cannot be used now.
@@ -57,8 +71,9 @@ export function endpointFlags(endpoint, { lite, liteHome, userHome }) {
   const flags = [];
   if (endpoint.base) flags.push("--base", endpoint.base);
   if (endpoint.keyFile) {
-    const key = expand(endpoint.keyFile, userHome);
-    if (key.startsWith(`${liteHome}/`) && !(lite?.running && loopbackPort(endpoint.base) === lite.port)) {
+    // What is checked is what graphwatch is given to read.
+    const key = normal(expand(endpoint.keyFile, userHome));
+    if (key.startsWith(`${normal(liteHome)}/`) && !(lite?.running && loopbackPort(endpoint.base) === lite.port)) {
       return { error: "That key file is Graph Watch Lite's: it is only sent to the port Lite is running on now." };
     }
     flags.push("--api-key-file", key);

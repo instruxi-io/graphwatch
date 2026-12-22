@@ -25,9 +25,11 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
 
 - Lists the graphs of an endpoint, those that need you first, and for the chosen
   one its step counts and its needs-you list. The count is the length of
-  `graphwatch inbox`, and a step is classed as graphwatch's own views class it.
+  `graphwatch inbox`, and a step is classed as graphwatch's own views class it,
+  except that a step over its cap is counted by its status, not as over cap.
 - Answers an item with the words that item offers. Every answer asks you to
-  confirm, and a refusal is shown in the server's own words. A gate that lists
+  confirm that names the plan and endpoint, and nothing is sent if Lite or the
+  endpoint changed since you were asked. A refusal is shown in the server's own words. A gate that lists
   no options takes a typed decision; unless the gate names which answers
   proceed, any answer lets the work go on.
 - **Open** starts `graphwatch --graph <id>` in a terminal on this computer.
@@ -46,7 +48,15 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
 | One you add | your base URL, and your key file if you name one |
 
 The mod never reads a key. It hands graphwatch the file's path, and Lite's key
-file only goes to the port Lite is running on.
+file only goes to `127.0.0.1` on the port Lite is running on. A key file is not
+accepted for an `http://` server on another machine.
+
+graphwatch's own environment variables still apply to what the mod runs, if the
+app was started with them. With no key file, `ENFORCER_API_KEY`,
+`GRAPH_AUTH_HELPER`, `GRAPH_API_KEY` or a saved sign-in is used under
+[graphwatch's rules](../../README.md#auth), which can send that credential to a
+server you added. **Hosted** follows `GRAPH_BASE_URL` and `ENFORCER_BASE_URL`,
+so check them if it shows something you did not expect.
 
 ## Start Lite
 

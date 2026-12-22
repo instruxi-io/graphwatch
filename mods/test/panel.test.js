@@ -21,6 +21,7 @@ function machine(over = {}) {
     answer: ok('ship decided "ship"'),
     hc: [],
     saved: [],
+    clock: 0,
     ...over,
   };
   const host = {
@@ -46,12 +47,18 @@ function machine(over = {}) {
     },
     readTextFile: async () => (world.run ? JSON.stringify(world.run) : null),
     health: async () => (world.run ? world.health : null),
-    sleep: async () => {},
-    now: () => calls.length,
+    sleep: () => new Promise((done) => setImmediate(done)),
+    now: () => world.clock,
     saved: () => world.saved,
     save: (list) => (world.saved = list),
   };
-  return { world, host, calls, panel: new Panel(host) };
+  const panel = new Panel(host);
+  /** A person reads the question before pressing Confirm. */
+  const confirm = () => {
+    world.clock += 1000;
+    return panel.answer();
+  };
+  return { world, host, calls, panel, confirm };
 }
 
 test("a pass reads the graphs, what waits, and the steps of the graph that waits", async () => {
@@ -64,21 +71,21 @@ test("a pass reads the graphs, what waits, and the steps of the graph that waits
 });
 
 test("nothing is sent until the confirm, then exactly what was asked", async () => {
-  const { panel, calls } = machine();
+  const { panel, calls, confirm } = machine();
   await panel.tick();
   panel.ask(panel.counts.g2.items[0], "ship", {});
   assert.ok(!calls.some((a) => a[0] === "decide"));
-  await panel.answer();
+  await confirm();
   assert.deepEqual(calls.find((a) => a[0] === "decide").slice(0, 4), ["decide", "g2", "n1", "ship"]);
   assert.equal(panel.confirm, null);
   assert.match(panel.message, /decided/);
 });
 
 test("a refused answer shows graphwatch's own sentence", async () => {
-  const { panel } = machine({ answer: { code: 1, stdout: "", stderr: "graphwatch: you are not an arbitrator on this graph\n" } });
+  const { panel, confirm } = machine({ answer: { code: 1, stdout: "", stderr: "graphwatch: you are not an arbitrator on this graph\n" } });
   await panel.tick();
   panel.ask(panel.counts.g2.items[0], "ship", {});
-  await panel.answer();
+  await confirm();
   assert.equal(panel.errors.n1, "you are not an arbitrator on this graph");
 });
 
@@ -171,6 +178,86 @@ test("a taken name is freed only when its program is over", async () => {
     await startLite(host, { gwlite: "/bin/gwlite", liteHome: "/h/lite" });
     assert.deepEqual(world.hc.map((a) => a[0]), expected, state);
   }
+});
+
+const sent = (calls) => calls.filter((a) => a[0] === "decide");
+const asked = async (over) => {
+  const made = machine(over);
+  await made.panel.tick();
+  made.panel.ask(made.panel.counts.g2.items[0], "ship", {});
+  return made;
+};
+
+test("the second click of a double click does not confirm", async () => {
+  const { panel, world, calls } = await asked();
+  world.clock += 200;
+  await panel.answer();
+  assert.deepEqual(sent(calls), []);
+  assert.ok(panel.confirm, "the question is still asked");
+  world.clock += 400;
+  await panel.answer();
+  assert.equal(sent(calls).length, 1);
+});
+
+test("Lite moved since the question was asked: nothing is sent", async () => {
+  const { panel, world, calls, confirm } = await asked();
+  world.run = { pid: 11, port: 40000 };
+  await confirm();
+  assert.deepEqual(sent(calls), []);
+  assert.match(panel.errors.n1, /changed/);
+});
+
+test("Lite moved since the last pass: the live view is not opened on the old port", async () => {
+  const { panel, world } = machine();
+  await panel.tick();
+  assert.ok((await panel.watch([])).args.argv.includes("http://127.0.0.1:7717"));
+  world.run = { pid: 11, port: 40000 };
+  const plan = await panel.watch([]);
+  assert.ok(plan.error, "refused");
+});
+
+test("a port that accepts and never answers does not wedge the panel", async () => {
+  const { panel, host, calls, confirm } = await asked();
+  host.health = () => new Promise(() => {});
+  await Promise.race([confirm(), new Promise((_, no) => setTimeout(no, 500, new Error("answer() hung")))]);
+  assert.deepEqual(sent(calls), []);
+  assert.equal(panel.busy, false);
+  assert.equal(panel.lite.running, false);
+});
+
+test("another panel removed or reused the endpoint id: nothing is sent", async () => {
+  const staging = { id: "e1", name: "staging", kind: "url", base: "https://staging.example", keyFile: "/h/s.key" };
+  for (const now of [[], [{ ...staging, name: "prod", base: "https://prod.example" }], [{ ...staging, keyFile: "/h/other.key" }]]) {
+    const { panel, world, calls, confirm } = machine({ saved: [staging] });
+    await panel.setEndpoint("e1");
+    await panel.tick();
+    panel.ask(panel.counts.g2.items[0], "ship", {});
+    world.saved = now;
+    await confirm();
+    assert.deepEqual(sent(calls), [], JSON.stringify(now));
+    assert.match(panel.errors.n1, /changed/);
+  }
+});
+
+test("the plan being answered does not switch under the person, and the question names it", async () => {
+  const { panel, world } = machine();
+  await panel.tick();
+  const busier = [1, 2].map((i) => ({ type: "gate", id: `a${i}`, node: "ship", options: ["ship"] }));
+  world.items.g1 = busier;
+  await panel.tick();
+  assert.equal(panel.selected, "g2", "a plan with something to answer stays, clicked or not");
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  assert.equal(panel.chosen, true);
+  assert.match(panel.confirm.sentence, /B.*Lite \(this computer\)/);
+});
+
+test("a plan with nothing waiting still gives way to one that waits", async () => {
+  const { panel, world } = machine({ items: {} });
+  await panel.tick();
+  assert.equal(panel.selected, "g1");
+  world.items.g2 = [{ type: "gate", id: "n1", node: "ship", options: ["ship"] }];
+  await panel.tick();
+  assert.equal(panel.selected, "g2");
 });
 
 // The two shell probes run for real.

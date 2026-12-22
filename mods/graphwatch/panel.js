@@ -7,6 +7,11 @@
 import * as m from "./model.js";
 import { locate, probeLite, startLite } from "./lite.js";
 
+/** Confirm is not taken this soon after the question: a double click's second press. */
+export const CONFIRM_MS = 500;
+
+const MOVED = "Where this would go has changed (Lite moved, or the endpoint was edited). Nothing was sent; try again.";
+
 export class Panel {
   constructor(host, changed = () => {}, endpointId = "lite") {
     this.host = host;
@@ -139,7 +144,8 @@ export class Panel {
       }
       await Promise.all(m.dueGraphs(this.graphs, this.counts, this.selected).map((id) => this.readInbox(id, flags, gen)));
       if (gen !== this.gen) return;
-      if (!this.chosen) this.selected = m.sortGraphs(this.graphs, this.counts)[0]?.id ?? "";
+      // A plan with something to answer is not switched away from, clicked or not.
+      if (!this.chosen && !this.counts[this.selected]?.items?.length) this.selected = m.sortGraphs(this.graphs, this.counts)[0]?.id ?? "";
       if (this.selected) await this.readNodes(this.selected, flags, gen);
     } catch (e) {
       if (gen === this.gen) this.graphsError = String(e?.message ?? e);
@@ -182,15 +188,35 @@ export class Panel {
     return this.tick();
   }
 
+  /** Where a command would go now: the endpoint as saved, and graphwatch's flags for it. */
+  target() {
+    const e = this.endpoint();
+    const { flags, error } = this.flags();
+    return { flags, error, name: e.name, key: JSON.stringify([e.id, e.base, e.keyFile, flags]) };
+  }
+
+  /** Lite may have stopped or moved since the last pass. */
+  async probe() {
+    this.lite = await probeLite(this.host, this.tools.liteHome);
+  }
+
   /** A button press: nothing is sent until it is confirmed. */
   ask(item, button, values) {
     delete this.errors[item.id];
     this.message = "";
+    this.confirm = null;
+    this.chosen = true;
     try {
+      const to = this.target();
+      if (to.error) throw new Error(to.error);
       const plan = m.answerPlan(this.selected, item, button, values);
-      this.confirm = { ...plan, item: item.id, graph: this.selected, gen: this.gen };
+      const graph = this.graphs.find((g) => g.id === this.selected);
+      const where = `Plan “${graph ? m.graphLabel(graph, this.graphs) : this.selected}” on ${to.name}.`;
+      this.confirm = {
+        args: plan.args, sentence: `${where} ${plan.sentence}`,
+        item: item.id, graph: this.selected, gen: this.gen, target: to.key, at: this.host.now(),
+      };
     } catch (e) {
-      this.confirm = null;
       this.errors[item.id] = String(e?.message ?? e);
     }
     this.changed();
@@ -203,16 +229,20 @@ export class Panel {
 
   async answer() {
     const c = this.confirm;
-    if (!c || this.answering || c.gen !== this.gen) return;
+    if (!c || this.answering || c.gen !== this.gen || this.host.now() - c.at < CONFIRM_MS) return;
     this.answering = true;
     this.changed();
     try {
-      const { flags, error } = this.flags();
-      if (error) throw new Error(error);
-      const r = await this.graphwatch([...c.args, ...flags]);
-      if (c.gen === this.gen) {
-        if (r.code === 0) this.message = r.stdout.trim().split("\n").slice(0, 3).join("\n");
-        else this.errors[c.item] = m.said(r);
+      await this.probe();
+      // Cancelled, or gone, while Lite was asked.
+      if (this.confirm === c && c.gen === this.gen) {
+        const to = this.target();
+        if (to.error || to.key !== c.target) throw new Error(to.error ? `${MOVED} ${to.error}` : MOVED);
+        const r = await this.graphwatch([...c.args, ...to.flags]);
+        if (c.gen === this.gen) {
+          if (r.code === 0) this.message = r.stdout.trim().split("\n").slice(0, 3).join("\n");
+          else this.errors[c.item] = m.said(r);
+        }
       }
     } catch (e) {
       if (c.gen === this.gen) this.errors[c.item] = String(e?.message ?? e);
@@ -223,10 +253,17 @@ export class Panel {
     return this.tick();
   }
 
-  /** The command that opens the selected graph's live view. */
-  watch(spaces) {
-    const { flags, error } = this.flags();
-    if (error || !this.selected || !this.tools?.graphwatch) return null;
-    return m.openPlan(m.watchArgv(this.tools.graphwatch, this.selected, flags), spaces);
+  /** The command that opens the selected graph's live view, or { error }. */
+  async watch(spaces) {
+    const before = this.target();
+    if (before.error || !this.selected || !this.tools?.graphwatch) return null;
+    const graph = this.selected;
+    await this.probe();
+    const to = this.target();
+    if (to.error || to.key !== before.key) {
+      this.tick();
+      return { error: MOVED };
+    }
+    return m.openPlan(m.watchArgv(this.tools.graphwatch, graph, to.flags), spaces);
   }
 }

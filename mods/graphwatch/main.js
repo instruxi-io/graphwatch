@@ -108,9 +108,14 @@ export default class GraphWatch extends View {
     });
   }
 
-  open() {
-    const plan = this.panel.watch(spaces());
+  async open() {
+    const plan = await this.panel.watch(spaces());
     if (!plan) return;
+    if (plan.error) {
+      this.openError = plan.error;
+      this.redraw = true;
+      return;
+    }
     try {
       // Over the window the tab would open behind this dialog.
       if (props()?.overlay) closeOverlay(props().overlay);
@@ -225,10 +230,11 @@ export default class GraphWatch extends View {
     if (view.detail) card.child(div().w_full().text_color(t.muted).child(view.detail));
     if (view.none) card.child(div().w_full().text_color(t.dim).child(view.none));
     else if (asking) {
+      // At the far side from the button just pressed, so a second click lands on nothing.
       card.child(div().w_full().font_semibold().child(p.confirm.sentence))
-        .child(h_flex().gap(8)
-          .child(this.button(`yes-${item.id}`, p.answering ? "Sending…" : "Confirm", t, () => p.answer(), true))
-          .child(this.button(`no-${item.id}`, "Cancel", t, () => p.cancel())));
+        .child(h_flex().w_full().justify_end().gap(8)
+          .child(this.button(`no-${item.id}`, "Cancel", t, () => p.cancel()))
+          .child(this.button(`yes-${item.id}`, p.answering ? "Sending…" : "Confirm", t, () => p.answer(), true)));
     } else {
       for (const f of view.fields) card.child(this.field(`${item.id}.${f.name}`, t));
       card.child(h_flex().w_full().flex_wrap().gap(6).children(view.buttons.map((word, i) =>

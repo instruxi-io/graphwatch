@@ -4,6 +4,7 @@
 // its key is the file "token". Nothing here reads that file. No imports.
 
 export const LITE_NAME = "graphwatch-lite";
+const HEALTH_MS = 2000;
 
 // The app's PATH is the desktop session's, which need not hold the folders a
 // person installs programs into, so those are looked in too.
@@ -76,7 +77,8 @@ export async function probeLite(host, liteHome) {
   if (!info) return stopped("Graph Watch Lite's run.json cannot be read.");
   const proc = (await host.exec("sh", ["-c", PROCESS, "sh", String(info.pid), String(info.port)])).stdout.trim();
   if (proc === "dead") return stopped("Graph Watch Lite is not running (its last run left run.json behind).");
-  const health = await host.health(info.port);
+  // A port that accepts and never answers must not hold the panel up.
+  const health = await Promise.race([host.health(info.port), host.sleep(HEALTH_MS).then(() => null)]);
   if (!health) return stopped(`Nothing answers on Graph Watch Lite's port ${info.port}.`);
   // With an instance id on both sides the answer ties itself to run.json;
   // without one, the process run.json names must be what holds the port.

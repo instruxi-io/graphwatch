@@ -133,3 +133,24 @@ test("mod.json's palette entries name app commands with their arguments", () => 
   const mod = JSON.parse(readFileSync(new URL("../graphwatch/mod.json", import.meta.url)));
   assert.deepEqual(mod.palette.map((p) => p.command), ["mod.open", "pane.split"]);
 });
+
+test("Lite's key is guarded however its path is spelled, and only 127.0.0.1 gets it", () => {
+  const at = { lite: { running: true, port: 7717 }, liteHome: "/h/.config/graphwatch-lite", userHome: "/h" };
+  for (const keyFile of ["~/.config//graphwatch-lite/token", "~/.config/./graphwatch-lite/token", "/h/.config/x/../graphwatch-lite/token", "//h/.config/graphwatch-lite/token"]) {
+    assert.ok(m.endpointFlags({ base: "https://elsewhere.example", keyFile }, at).error, keyFile);
+    assert.deepEqual(m.endpointFlags({ base: "http://127.0.0.1:7717", keyFile }, at).flags.slice(-1), ["/h/.config/graphwatch-lite/token"], keyFile);
+  }
+  for (const base of ["http://localhost:7717", "http://[::1]:7717"]) {
+    assert.ok(m.endpointFlags({ base, keyFile: "~/.config/graphwatch-lite/token" }, at).error, base);
+  }
+});
+
+test("a key file is not sent over plain http to another machine", () => {
+  for (const base of ["http://gw.example.com", "http://10.0.0.5:7717", "http://127.0.0.1.example.com"]) {
+    assert.match(m.endpointError({ name: "a", base, keyFile: "/k" }), /https/, base);
+    assert.equal(m.endpointError({ name: "a", base }), "", base);
+  }
+  for (const base of ["http://127.0.0.1:1", "http://localhost/api", "http://[::1]:2", "https://gw.example.com"]) {
+    assert.equal(m.endpointError({ name: "a", base, keyFile: "/k" }), "", base);
+  }
+});
