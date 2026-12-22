@@ -469,7 +469,19 @@ export class Panel {
   /** Make the confirmed folder, and its parents, where it is missing. */
   async makeFolder(dir) {
     const r = await this.host.exec("sh", ["-c", runner.MAKE, "sh", dir]);
-    if (r.code !== 0) throw new Error(`Could not create the folder ${dir}: ${m.said(r)}`);
+    if (r.code === 0) return;
+    const error = new Error(`Could not create the folder ${dir}: ${m.said(r)}`);
+    error.folder = { suggest: await this.underHome(dir) };
+    throw error;
+  }
+
+  /** "~/apps/x" for "/apps/x", where there is no /apps but the home folder has one; else "". */
+  async underHome(dir) {
+    const home = this.tools?.userHome ?? "";
+    const top = dir.split("/")[1];
+    if (!home || !top) return "";
+    const r = await this.host.exec("sh", ["-c", runner.UNDER_HOME, "sh", `/${top}`, `${home}/${top}`]);
+    return r.code === 0 ? `~${dir}` : "";
   }
 
   runQuestion(graph, workers, folder) {
@@ -506,11 +518,13 @@ export class Panel {
     if (!graph || this.runBusy) return;
     const next = this.runQuestion(graph, workers, folder);
     if (next.sentence === c.sentence && next.why === c.why) return;
-    Object.assign(c, next);
+    Object.assign(c, next, { suggest: "" });
+    this.runError = "";
     this.changed();
   }
 
   cancelRun() {
+    if (this.runAsk?.suggest || this.epochAsk?.suggest) this.runError = "";
     this.runAsk = null;
     this.epochAsk = null;
     this.changed();
@@ -525,6 +539,7 @@ export class Panel {
       return;
     }
     this.runError = "";
+    c.suggest = "";
     this.runBusy = "start";
     this.changed();
     try {
@@ -551,6 +566,13 @@ export class Panel {
       }
     } catch (e) {
       if (c.gen === this.gen) this.runError = String(e?.message ?? e);
+      // A folder that could not be made is put right in the dialog, so it stays open.
+      if (e?.folder && this.runAsk === c && c.gen === this.gen) {
+        c.suggest = e.folder.suggest;
+        this.runBusy = "";
+        this.changed();
+        return;
+      }
     }
     this.runBusy = "";
     if (this.runAsk === c) this.runAsk = null;
@@ -630,6 +652,7 @@ export class Panel {
     }
     this.runBusy = "epoch";
     this.runError = "";
+    c.suggest = "";
     this.changed();
     let started = false;
     try {
@@ -641,6 +664,12 @@ export class Panel {
       started = true;
     } catch (e) {
       if (c.gen === this.gen) this.runError = String(e?.message ?? e);
+      if (e?.folder && this.epochAsk === c && c.gen === this.gen) {
+        c.suggest = e.folder.suggest;
+        this.runBusy = "";
+        this.changed();
+        return;
+      }
     }
     this.runBusy = "";
     if (this.epochAsk === c) this.epochAsk = null;

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Panel, RUN_ONLY_LITE } from "../graphwatch/panel.js";
 import { LOCATE, parseLocate } from "../graphwatch/lite.js";
-import { DISPATCH, MAKE, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId } from "../graphwatch/run.js";
+import { DISPATCH, MAKE, UNDER_HOME, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId } from "../graphwatch/run.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const ID = "01a29de5-50d5-7000-8c36-7d05dd40b762";
@@ -28,6 +28,7 @@ function machine(over = {}) {
         world.made.push(args[3]);
         return world.mkdir ?? ok();
       }
+      if (cmd === "sh" && args[1] === UNDER_HOME) return args[3] === "/apps" ? ok() : { code: 1, stdout: "", stderr: "" };
       if (cmd === "sh") return ok("holds\n");
       if (cmd === "/b/gwlite") {
         world.imports.push(args);
@@ -75,6 +76,13 @@ test("the folder is made only on confirm, and a failure starts nothing", async (
   assert.deepEqual(world.made, ["/apps/x"]);
   assert.equal(starts().length, 0);
   assert.match(panel.runError, /Could not create the folder \/apps\/x: .*Permission denied/);
+  assert.equal(panel.runAsk.suggest, "~/apps/x");
+
+  world.mkdir = undefined;
+  panel.updateRun(1, panel.runAsk.suggest);
+  assert.equal(panel.runError, "");
+  await panel.startRun();
+  assert.equal(starts()[0].dir, "/h/apps/x");
 });
 
 test("the folder script makes parents and refuses a file", () => {

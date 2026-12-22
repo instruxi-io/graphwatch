@@ -37,6 +37,8 @@ export const STOP = `${SETUP}"$e" dispatch stop "$1" >/dev/null 2>&1 </dev/null 
 
 // $1 the folder workers were given. A file in its place, or no permission, fails.
 export const MAKE = `mkdir -p -- "$1"`;
+// $1 is missing where $2 is a folder: the path was most likely meant to start with ~.
+export const UNDER_HOME = `[ ! -e "$1" ] && [ -d "$2" ]`;
 
 /** The sh arguments for one dispatcher command. */
 export const dispatchArgs = ({ enforcer, base, keyFile, dir = "" }, words, script = DISPATCH) =>
