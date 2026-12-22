@@ -48,9 +48,9 @@ func TestReviewListsGatesAwaitingDecision(t *testing.T) {
 
 func TestDecidePostsAndPrintsFrontier(t *testing.T) {
 	routes := gateRoutes()
-	// The frontier before the decision: the gate alone, so roll-prod is what
-	// the decision released.
-	routes["/graphs/g1/frontier"] = fakeEnvelope{"data": []any{map[string]any{"id": "n2", "key": "ship-gate", "type": "gate", "status": "active"}}}
+	// What is claimable before the decision: the gate alone, so roll-prod is
+	// what the decision released.
+	routes["/graphs/g1/nodes"] = nodesBefore()
 	f := newFakeAPI(t, routes)
 	f.posts = map[string]fakeReply{"/graphs/g1/nodes/n2/decide": {200, map[string]any{
 		"success":  true,

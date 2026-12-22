@@ -22,6 +22,7 @@ import (
 type raiseCase struct {
 	name         string
 	caps, usage  string
+	reason       string   // the block's reason; "" is the one the servers would word from caps and usage, noReason leaves it out
 	args         []string // the --max-turns / --max-usd flags
 	refusal      string   // the sentence it is refused with, or "" when it is sent
 	sentTurns    float64  // what the body must carry when sent (0: not sent as such)
@@ -29,7 +30,10 @@ type raiseCase struct {
 	overCapBlock *string // "none": no over_cap block on the row at all
 }
 
-const noOverCap = "none"
+const (
+	noOverCap = "none"
+	noReason  = "none"
+)
 
 var raiseCases = []raiseCase{
 	// One figure, turns.
@@ -44,34 +48,35 @@ var raiseCases = []raiseCase{
 	// One figure, dollars.
 	{name: "usd raised", caps: `{"max_usd":2}`, usage: `{"cost_usd":2.5}`, args: []string{"--max-usd", "5"}, sentUSD: 5},
 	{name: "usd equal to the cap", caps: `{"max_usd":2.5}`, usage: `{"cost_usd":2.75}`, args: []string{"--max-usd", "2.5"},
-		refusal: "max_usd 2.5 is not above the cap in force (2.5); the run used $2.75. Give a cap above $2.75, or split to stop the step."},
+		refusal: "max_usd $2.50 is not above the cap in force ($2.50); the run used $2.75. Give a cap above $2.75, or split to stop the step."},
 	{name: "usd lower than the cap", caps: `{"max_usd":10}`, usage: `{"cost_usd":10.5}`, args: []string{"--max-usd", "$3"},
-		refusal: "max_usd 3 is not above the cap in force (10); the run used $10.50. Give a cap above $10.50, or split to stop the step."},
+		refusal: "max_usd $3.00 is not above the cap in force ($10.00); the run used $10.50. Give a cap above $10.50, or split to stop the step."},
 	{name: "usd is not rounded down below what was spent", caps: `{"max_usd":1}`, usage: `{"cost_usd":1.2345}`, args: []string{"--max-usd", "1"},
-		refusal: "max_usd 1 is not above the cap in force (1); the run used $1.2345. Give a cap above $1.2345, or split to stop the step."},
+		refusal: "max_usd $1.00 is not above the cap in force ($1.00); the run used $1.2345. Give a cap above $1.2345, or split to stop the step."},
 	// Two figures.
 	{name: "both raised", caps: `{"max_turns":1,"max_usd":2}`, usage: `{"turns":2,"cost_usd":2.5}`,
 		args: []string{"--max-turns", "5", "--max-usd", "9"}, sentTurns: 5, sentUSD: 9},
 	{name: "turns raised and usd not", caps: `{"max_turns":1,"max_usd":2}`, usage: `{"turns":2,"cost_usd":2.5}`,
 		args:    []string{"--max-turns", "5", "--max-usd", "2"},
-		refusal: "max_usd 2 is not above the cap in force (2); the run used $2.50. Give a cap above $2.50, or split to stop the step."},
+		refusal: "max_usd $2.00 is not above the cap in force ($2.00); the run used $2.50. Give a cap above $2.50, or split to stop the step."},
 	{name: "usd raised and turns not", caps: `{"max_turns":1,"max_usd":2}`, usage: `{"turns":2,"cost_usd":2.5}`,
 		args:    []string{"--max-turns", "1", "--max-usd", "9"},
 		refusal: "max_turns 1 is not above the cap in force (1); the run used 2 turns. Give a cap above 2, or split to stop the step."},
 	{name: "neither raised", caps: `{"max_turns":1,"max_usd":2}`, usage: `{"turns":2,"cost_usd":2.5}`,
 		args: []string{"--max-turns", "1", "--max-usd", "2"},
-		refusal: "max_turns 1 is not above the cap in force (1); the run used 2 turns. max_usd 2 is not above the cap in force (2); the run used $2.50. " +
+		refusal: "max_turns 1 is not above the cap in force (1); the run used 2 turns. max_usd $2.00 is not above the cap in force ($2.00); the run used $2.50. " +
 			"Give caps above 2 and $2.50, or split to stop the step."},
-	{name: "two figures, one cap in force: the figure without a cap is not checked", caps: `{"max_turns":1}`, usage: `{"turns":2,"cost_usd":2.5}`,
-		args: []string{"--max-turns", "5", "--max-usd", "0.5"}, sentTurns: 5, sentUSD: 0.5},
+	{name: "two figures, one cap in force: the figure without a cap is held against the usage only", caps: `{"max_turns":1}`, usage: `{"turns":2,"cost_usd":2.5}`,
+		args: []string{"--max-turns", "5", "--max-usd", "3"}, sentTurns: 5, sentUSD: 3},
 	{name: "two figures, one cap in force, and that one not raised", caps: `{"max_turns":1}`, usage: `{"turns":2}`,
 		args:    []string{"--max-turns", "1", "--max-usd", "9"},
 		refusal: "max_turns 1 is not above the cap in force (1); the run used 2 turns. Give a cap above 2, or split to stop the step."},
 	// What the row leaves out is the server's to judge.
-	{name: "no cap in force for the figure given", caps: `{"max_usd":2}`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "empty caps", caps: `{}`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "no caps key", caps: ``, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
+	{name: "no cap in force for the figure given", caps: `{"max_usd":2}`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "empty caps", caps: `{}`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "no caps key", caps: ``, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
 	{name: "no over_cap block", caps: ``, usage: ``, args: []string{"--max-turns", "1"}, sentTurns: 1, overCapBlock: ptr(noOverCap)},
+	{name: "no reason, no usage, no caps", caps: ``, usage: ``, reason: noReason, args: []string{"--max-turns", "1"}, sentTurns: 1},
 	{name: "usage absent", caps: `{"max_turns":3}`, usage: ``, args: []string{"--max-turns", "3"},
 		refusal: "max_turns 3 is not above the cap in force (3). Give a cap above 3, or split to stop the step."},
 	{name: "usage empty", caps: `{"max_turns":3}`, usage: `{}`, args: []string{"--max-turns", "3"},
@@ -90,18 +95,92 @@ var raiseCases = []raiseCase{
 	{name: "float cap, fractional, a whole figure just under it", caps: `{"max_turns":2.5}`, usage: `{"turns":3}`, args: []string{"--max-turns", "2"},
 		refusal: "max_turns 2 is not above the cap in force (2.5); the run used 3 turns. Give a cap above 3, or split to stop the step."},
 	{name: "float cap, fractional, a whole figure above it", caps: `{"max_turns":2.5}`, usage: `{"turns":3}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
-	{name: "usd below a whole cap by a cent", caps: `{"max_usd":2}`, usage: `{"cost_usd":2.5}`, args: []string{"--max-usd", "2.01"}, sentUSD: 2.01},
+	{name: "usd above a whole cap by a cent", caps: `{"max_usd":2}`, usage: `{"cost_usd":2.005}`, args: []string{"--max-usd", "2.01"}, sentUSD: 2.01},
 	// A caps block graphwatch has not seen must neither make the item
 	// unreadable nor make the refusal fire.
-	{name: "caps a string", caps: `"max_turns 1"`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "caps a list", caps: `[1]`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "caps null", caps: `null`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "caps a number", caps: `1`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "cap a string", caps: `{"max_turns":"1"}`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "cap null", caps: `{"max_turns":null}`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "cap an object", caps: `{"max_turns":{"value":1}}`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "cap zero", caps: `{"max_turns":0}`, usage: `{"turns":2}`, args: []string{"--max-turns", "1"}, sentTurns: 1},
-	{name: "cap negative", caps: `{"max_usd":-1}`, usage: `{"cost_usd":2}`, args: []string{"--max-usd", "1"}, sentUSD: 1},
+	{name: "caps a string", caps: `"max_turns 1"`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "caps a list", caps: `[1]`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "caps null", caps: `null`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "caps a number", caps: `1`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "cap a string", caps: `{"max_turns":"1"}`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "cap null", caps: `{"max_turns":null}`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "cap an object", caps: `{"max_turns":{"value":1}}`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "cap zero", caps: `{"max_turns":0}`, usage: `{"turns":2}`, args: []string{"--max-turns", "3"}, sentTurns: 3},
+	{name: "cap negative", caps: `{"max_usd":-1}`, usage: `{"cost_usd":2}`, args: []string{"--max-usd", "3"}, sentUSD: 3},
+
+	// A step that has already been raised once. The row's caps are the
+	// graph's node_caps (cap 1 here); the cap in force is the one the reason
+	// names, 3, and the step is over it again with 5 turns.
+	{name: "raised before: the reason's cap is the one in force", caps: `{"max_turns":1}`, usage: `{"turns":5}`, reason: "max_turns 3 exceeded: 5 turns",
+		args:    []string{"--max-turns", "3"},
+		refusal: "max_turns 3 is not above the cap in force (3); the run used 5 turns. Give a cap above 5, or split to stop the step."},
+	{name: "raised before, no usage on the row: the reason's cap is still the one to go above", caps: `{"max_turns":1}`, usage: ``,
+		reason: "max_turns 8 exceeded: 9 turns", args: []string{"--max-turns", "5"},
+		refusal: "max_turns 5 is not above the cap in force (8). Give a cap above 8, or split to stop the step."},
+	{name: "raised before, the new figure is above both", caps: `{"max_turns":1}`, usage: `{"turns":5}`, reason: "max_turns 3 exceeded: 5 turns",
+		args: []string{"--max-turns", "6"}, sentTurns: 6},
+	{name: "raised before on dollars", caps: `{"max_usd":2}`, usage: `{"cost_usd":7.25}`, reason: "max_usd 5 exceeded: 7.25 spent",
+		args:    []string{"--max-usd", "5"},
+		refusal: "max_usd $5.00 is not above the cap in force ($5.00); the run used $7.25. Give a cap above $7.25, or split to stop the step."},
+	{name: "a reason that is not what the servers say leaves the row's caps", caps: `{"max_turns":3}`, usage: `{"turns":5}`, reason: "over its cap",
+		args:    []string{"--max-turns", "3"},
+		refusal: "max_turns 3 is not above the cap in force (3); the run used 5 turns. Give a cap above 5, or split to stop the step."},
+	{name: "a reason with a cap that is not a number is not used", caps: `{"max_turns":3}`, usage: `{"turns":5}`, reason: "max_turns lots exceeded: 5 turns",
+		args: []string{"--max-turns", "5"}, sentTurns: 5},
+	{name: "a reason's cap under the row's does not lower it", caps: `{"max_turns":4}`, usage: `{"turns":5}`, reason: "max_turns 2 exceeded: 5 turns",
+		args:    []string{"--max-turns", "4"},
+		refusal: "max_turns 4 is not above the cap in force (4); the run used 5 turns. Give a cap above 5, or split to stop the step."},
+
+	// A figure above the cap but below what the run used is over again at
+	// once: the cap is 1, the run used 5, and 3 is not a way out.
+	{name: "above the cap, below the usage", caps: `{"max_turns":1}`, usage: `{"turns":5}`, args: []string{"--max-turns", "3"},
+		refusal: "max_turns 3 is below what the run used (5 turns). Give a cap above 5, or split to stop the step."},
+	{name: "equal to the usage is let through: the server marks a step over above its cap", caps: `{"max_turns":1}`, usage: `{"turns":5}`,
+		args: []string{"--max-turns", "5"}, sentTurns: 5},
+	{name: "dollars above the cap, below the usage", caps: `{"max_usd":2}`, usage: `{"cost_usd":2.5}`, args: []string{"--max-usd", "2.25"},
+		refusal: "max_usd $2.25 is below what the run used ($2.50). Give a cap above $2.50, or split to stop the step."},
+	{name: "below the usage, with no cap on the row for it", caps: `{"max_usd":2}`, usage: `{"turns":4}`, args: []string{"--max-turns", "3"},
+		refusal: "max_turns 3 is below what the run used (4 turns). Give a cap above 4, or split to stop the step."},
+	{name: "no cap on the row, a figure above the usage", caps: `{}`, usage: `{"cost_usd":2.5}`, args: []string{"--max-usd", "0.5"},
+		refusal: "max_usd $0.50 is below what the run used ($2.50). Give a cap above $2.50, or split to stop the step."},
+
+	// The figure the step is over, left out of the answer: the raise is
+	// figure by figure, so it stays over.
+	{name: "over on dollars, only turns given", caps: `{"max_turns":10,"max_usd":2}`, usage: `{"turns":3,"cost_usd":2.5}`,
+		reason: "max_usd 2 exceeded: 2.5 spent", args: []string{"--max-turns", "20"},
+		refusal: "max_usd was not given, and it is the cap the step is over ($2.00; the run used $2.50). Give a cap above $2.50, or split to stop the step."},
+	{name: "over on dollars, dollars given too", caps: `{"max_turns":10,"max_usd":2}`, usage: `{"turns":3,"cost_usd":2.5}`,
+		reason: "max_usd 2 exceeded: 2.5 spent", args: []string{"--max-turns", "20", "--max-usd", "3"}, sentTurns: 20, sentUSD: 3},
+	{name: "over on turns, only dollars given", caps: `{"max_turns":1,"max_usd":2}`, usage: `{"turns":3,"cost_usd":1}`,
+		reason: "max_turns 1 exceeded: 3 turns", args: []string{"--max-usd", "9"},
+		refusal: "max_turns was not given, and it is the cap the step is over (1; the run used 3 turns). Give a cap above 3, or split to stop the step."},
+	{name: "over on both, the reason names turns: only turns given is sent, the dollars are the server's to say", caps: `{"max_turns":1,"max_usd":2}`, usage: `{"turns":3,"cost_usd":2.5}`,
+		reason: "max_turns 1 exceeded: 3 turns", args: []string{"--max-turns", "9"}, sentTurns: 9},
+	{name: "over on dollars, the reason's cap is the raised one, only turns given", caps: `{"max_turns":10,"max_usd":2}`, usage: `{"turns":3,"cost_usd":7}`,
+		reason: "max_usd 5 exceeded: 7 spent", args: []string{"--max-turns", "20"},
+		refusal: "max_usd was not given, and it is the cap the step is over ($5.00; the run used $7.00). Give a cap above $7.00, or split to stop the step."},
+	{name: "over on dollars, only turns given, and turns not raised either", caps: `{"max_turns":10,"max_usd":2}`, usage: `{"turns":3,"cost_usd":2.5}`,
+		reason: "max_usd 2 exceeded: 2.5 spent", args: []string{"--max-turns", "10"},
+		refusal: "max_turns 10 is not above the cap in force (10); the run used 3 turns. max_usd was not given, and it is the cap the step is over ($2.00; the run used $2.50). " +
+			"Give caps above 10 and $2.50, or split to stop the step."},
+}
+
+// derivedReason is the reason a server would give for an over-cap run with
+// these caps and usage: the first figure the usage is above, as both servers
+// word it, or "" when it is above none.
+func derivedReason(caps, usage string) string {
+	c, u := json.RawMessage(caps), json.RawMessage(usage)
+	if cap, ok := number(c, "max_turns"); ok {
+		if used, ok := number(u, "turns"); ok && used > cap {
+			return "max_turns " + formatFloat(cap) + " exceeded: " + formatFloat(used) + " turns"
+		}
+	}
+	if cap, ok := number(c, "max_usd"); ok {
+		if used, ok := number(u, "cost_usd"); ok && used > cap {
+			return "max_usd " + formatFloat(cap) + " exceeded: " + formatFloat(used) + " spent"
+		}
+	}
+	return ""
 }
 
 // overCapRow is the row's over_cap block for a case, or nil to leave the
@@ -110,7 +189,14 @@ func (c raiseCase) overCapRow() map[string]any {
 	if c.overCapBlock != nil && *c.overCapBlock == noOverCap {
 		return nil
 	}
-	oc := map[string]any{"reason": "max_turns 1 exceeded: 2 turns"}
+	oc := map[string]any{}
+	switch reason := c.reason; reason {
+	case noReason:
+	case "":
+		oc["reason"] = derivedReason(c.caps, c.usage)
+	default:
+		oc["reason"] = reason
+	}
 	if c.caps != "" {
 		oc["caps"] = json.RawMessage(c.caps)
 	}
@@ -250,10 +336,12 @@ func TestResolveSplitIgnoresTheCap(t *testing.T) {
 	}
 }
 
-// attend: `2 continue 1` on the Appendix B row (cap 1, used 2) sends nothing;
-// a dollar figure, which has no cap in force on that row, and a raised cap do.
+// attend: `2 continue 1` on the Appendix B row (cap 1, used 2, over on turns)
+// sends nothing, and neither does dollars alone, which leaves the turns over;
+// a raised cap does, with or without dollars beside it.
 func TestAttendContinueWithACapNotRaisedSendsNothing(t *testing.T) {
 	sentence := "max_turns 1 is not above the cap in force (1); the run used 2 turns. Give a cap above 2, or split to stop the step."
+	notGiven := "max_turns was not given, and it is the cap the step is over (1; the run used 2 turns). Give a cap above 2, or split to stop the step."
 	for _, shape := range []string{"lite", "hosted"} {
 		t.Run(shape, func(t *testing.T) {
 			f, _ := capFake(t, shape)
@@ -266,9 +354,15 @@ func TestAttendContinueWithACapNotRaisedSendsNothing(t *testing.T) {
 			}
 
 			f, _ = capFake(t, shape)
-			attendScript(t, f, "2 continue $0.5\nquit\n")
-			if got := resolveBody(t, f); got["max_usd"] != 0.5 || got["max_turns"] != nil {
-				t.Errorf("dollar body %v", got)
+			_, errOut = attendScript(t, f, "2 continue $0.5\nquit\n")
+			if len(f.bodies) != 0 || strings.Count(errOut, notGiven) != 1 {
+				t.Errorf("dollars alone: sent %v, stderr:\n%s", f.bodies, errOut)
+			}
+
+			f, _ = capFake(t, shape)
+			attendScript(t, f, "2 continue 5 $0.5\nquit\n")
+			if got := resolveBody(t, f); got["max_usd"] != 0.5 || got["max_turns"] != 5.0 {
+				t.Errorf("turns and dollar body %v", got)
 			}
 
 			f, _ = capFake(t, shape)
@@ -297,9 +391,10 @@ func TestAskContinueRefusesACapNotRaisedAtTheText(t *testing.T) {
 		{"1 try again", sentence},
 		{"turns=1", sentence},
 		{"1 $5", sentence}, // a figure not raised is not dropped because the other is
+		{"$1", "max_turns was not given, and it is the cap the step is over (1; the run used 2 turns). Give a cap above 2, or split to stop the step."},
 		{"2", ""},
 		{"5 $5", ""},
-		{"$1", ""}, // no dollar cap in force on this row
+		{"3 $1", ""}, // no dollar cap or usage on this row to hold it against
 	} {
 		keys := append(strings.Split(tc.typed, ""), "enter")
 		after, effs := feed(s, entries, "capped", keys...)
@@ -316,6 +411,8 @@ func TestAskContinueRefusesACapNotRaisedAtTheText(t *testing.T) {
 // A row that was read without the cap (an older server, or one read before
 // the cap was set) lets the figure through the text step; the send reads the
 // row again and refuses it with nothing posted, in the popup's status line.
+// The stale row here words its reason in a way graphwatch does not know and
+// sends no caps or usage, so there is nothing to hold the figure against.
 func TestAskContinueRefusesACapNotRaisedWhenSent(t *testing.T) {
 	routes := appendixB("lite")
 	review := "/graphs/" + fxGraph + "/review"
@@ -327,7 +424,7 @@ func TestAskContinueRefusesACapNotRaisedWhenSent(t *testing.T) {
 			c[k] = v
 		}
 		if c["kind"] == "node_over_cap" {
-			c["over_cap"] = map[string]any{"reason": "max_turns 1 exceeded: 2 turns", "usage": map[string]any{"turns": 2}}
+			c["over_cap"] = map[string]any{"reason": "over its cap"}
 		}
 		stale[i] = c
 	}

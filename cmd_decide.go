@@ -87,17 +87,13 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 			return exitUsage
 		}
 	}
-	// What can be claimed before the decision, to tell what the decision
-	// released from what was ready already. One read of what the viewer
-	// already reads; --json prints the server's answer as it came and needs
-	// none. A read that fails leaves the answer's list under its own label.
-	var before []apiNodeFull
-	beforeKnown := false
-	if !env.json {
-		if fr, ferr := env.client.frontier(ctx, graphID); ferr == nil {
-			before, beforeKnown = fr.Data, true
-		}
-	}
+	// What could be claimed before the decision, to tell what the decision
+	// released from what was ready already: the steps the nodes just read draw
+	// as ready (work_state looking_for_work), person steps and an over-budget
+	// graph included, because the server's answer lists those too (GET
+	// /frontier leaves both out, so it is not the same set to subtract). A step
+	// that became claimable between that read and the decision is listed too.
+	before, beforeKnown := claimableNow(nodes)
 	resp, err := env.client.decideGate(ctx, graphID, node.ID, decideRequest{Decision: decision, Note: *note, FollowUps: follow})
 	if err != nil {
 		var ae *apiError
@@ -130,12 +126,31 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 	return exitOK
 }
 
+// workLookingForWork is the server's work_state of a step on the frontier:
+// claimable now with every prerequisite met.
+const workLookingForWork = "looking_for_work"
+
+// claimableNow is the nodes the server says are claimable now, from the nodes
+// as read. known is false when it says nothing of the kind (no node carries a
+// work_state, as on an older server), so nothing can be subtracted.
+func claimableNow(nodes []apiNodeFull) (ready []apiNodeFull, known bool) {
+	for _, n := range nodes {
+		if n.WorkState != "" {
+			known = true
+		}
+		if n.WorkState == workLookingForWork {
+			ready = append(ready, n)
+		}
+	}
+	return ready, known
+}
+
 // printReleased says what a decision made claimable. The server's answer is
 // the frontier after it: every step that can be claimed now, including those
 // that were ready before and have nothing to do with the decision. With the
-// frontier as it was before, the difference is what the decision released;
-// without it (the read failed, or the graph has no frontier) the whole list
-// is printed under a label that claims no more than it knows.
+// steps claimable as they were before, the difference is what the decision
+// released; without them (the nodes carry no work_state) the whole list is
+// printed under a label that claims no more than it knows.
 func printReleased(w io.Writer, after []apiFrontierNode, before []apiNodeFull, beforeKnown bool) {
 	if !beforeKnown {
 		if len(after) == 0 {
@@ -161,7 +176,7 @@ func printFrontierNodes(w io.Writer, nodes []apiFrontierNode) {
 	}
 }
 
-// releasedBy is the nodes of after that were not on the frontier before,
+// releasedBy is the nodes of after that were not claimable before,
 // matched by node id (by key when the answer carries no id).
 func releasedBy(before []apiNodeFull, after []apiFrontierNode) []apiFrontierNode {
 	ids, keys := map[string]bool{}, map[string]bool{}

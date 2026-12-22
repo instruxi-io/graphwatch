@@ -51,9 +51,9 @@ func TestAttendDecidesGateFromStdin(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d:\n%s", code, out)
 	}
-	// This server serves no frontier to read before the decision, so the
-	// answer's list is printed under the label that claims no more.
-	if !strings.Contains(out, `ship-gate decided "ship"`) || !strings.Contains(out, "ready to claim now (1):\n  release  Release") {
+	// The release step was not claimable before the gate was decided (its
+	// work_state in these nodes), so the decision released it.
+	if !strings.Contains(out, `ship-gate decided "ship"`) || !strings.Contains(out, "released 1:\n  release  Release") {
 		t.Errorf("outcome missing:\n%s", out)
 	}
 	var got decideRequest

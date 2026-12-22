@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -200,51 +201,103 @@ func continueRefusal(it apiReviewItem, r raise) string {
 	return ""
 }
 
-// notRaisedSentence is why the figures a person gave do not raise the caps in
-// force on an over-cap row: each figure is held against the cap in force for
-// the same figure (max_turns against max_turns, max_usd against max_usd), and
-// one that is not above it is named with the cap and what the run used, so the
-// person sees what to go above. It is "" when every figure given is above its
-// cap, and also whenever the row does not say enough to tell: no over_cap
-// block, a cap the row leaves out (an older server), or a caps block that is
-// not numbers. The server then answers, as it always did. Both servers take
-// any positive cap, so without this a cap that is not raised is accepted, the
-// item clears, and the next heartbeat marks the step over its cap again.
+// notRaisedSentence is why the figures a person gave do not take a step out
+// of being over its cap, or "" when they do or when the row does not say
+// enough to tell (no over_cap block, a shape not understood). The server then
+// answers, as it always did. Both servers take any positive cap, so without
+// this a cap that does not raise the one in force is accepted, the item
+// clears, and the next heartbeat marks the step over again. Three things are
+// refused, each named with the figure to go above:
+//
+//   - a figure that is not above the cap in force for it. The row's caps are
+//     the graph's node_caps, not the cap in force once a person has raised it
+//     (the second time a step goes over, the raise is not in them); the cap in
+//     force is the one the row's reason names ("max_turns 3 exceeded: 5
+//     turns", worded from the caps in force on both servers), so the larger of
+//     the two is held against;
+//   - a figure below what the run used: the server marks a step over when its
+//     usage is above the cap, so a cap under the usage is over at once (a cap
+//     equal to the usage is not, and is let through);
+//   - the figure the reason names as exceeded, left out: the raise applies
+//     figure by figure and the one not given stays over its cap.
 func notRaisedSentence(oc *apiOverCap, r raise) string {
 	if oc == nil {
 		return ""
 	}
+	over, overCap, isOver := reasonCap(oc.Reason)
 	var clauses, floors []string
-	check := func(name string, given float64, capKey, usedKey string, said, bare func(float64) string) {
-		inForce, ok := number(oc.Caps, capKey)
-		if !ok || given > inForce {
+	check := func(name, usedKey string, given *float64, plain, spent func(float64) string) {
+		inForce, haveCap := number(oc.Caps, name)
+		if isOver && over == name && (!haveCap || overCap > inForce) {
+			inForce, haveCap = overCap, true
+		}
+		used, haveUsed := number(oc.Usage, usedKey)
+		var clause string
+		switch {
+		case given == nil:
+			if !isOver || over != name {
+				return
+			}
+			clause = name + " was not given, and it is the cap the step is over (" + plain(inForce)
+			if haveUsed {
+				clause += "; the run used " + spent(used)
+			}
+			clause += ")"
+		case haveCap && *given <= inForce:
+			clause = name + " " + plain(*given) + " is not above the cap in force (" + plain(inForce) + ")"
+			if haveUsed {
+				clause += "; the run used " + spent(used)
+			}
+		case haveUsed && *given < used:
+			clause = name + " " + plain(*given) + " is below what the run used (" + spent(used) + ")"
+		default:
 			return
 		}
-		clause := name + " " + formatFloat(given) + " is not above the cap in force (" + formatFloat(inForce) + ")"
 		// What to go above is the larger of the cap and the run's usage: a cap
 		// that only equals what was used is over again at the next turn.
-		floor := inForce
-		if used, ok := number(oc.Usage, usedKey); ok {
-			clause += "; the run used " + said(used)
-			floor = math.Max(floor, used)
+		var floor float64
+		if haveCap {
+			floor = inForce
+		}
+		if haveUsed && (!haveCap || used > floor) {
+			floor = used
 		}
 		clauses = append(clauses, clause)
-		floors = append(floors, bare(floor))
+		floors = append(floors, plain(floor))
 	}
+	var turns *float64
 	if r.MaxTurns != nil {
-		check("max_turns", float64(*r.MaxTurns), "max_turns", "turns",
-			func(v float64) string { return formatFloat(v) + " turns" }, formatFloat)
+		t := float64(*r.MaxTurns)
+		turns = &t
 	}
-	if r.MaxUSD != nil {
-		check("max_usd", *r.MaxUSD, "max_usd", "cost_usd", money, money)
-	}
-	if len(clauses) == 0 {
+	check("max_turns", "turns", turns, formatFloat, func(v float64) string { return formatFloat(v) + " turns" })
+	check("max_usd", "cost_usd", r.MaxUSD, money, money)
+	switch len(clauses) {
+	case 0:
 		return ""
-	}
-	if len(clauses) == 1 {
+	case 1:
 		return clauses[0] + ". Give a cap above " + floors[0] + ", or split to stop the step."
 	}
 	return strings.Join(clauses, ". ") + ". Give caps above " + strings.Join(floors, " and ") + ", or split to stop the step."
+}
+
+// reasonRe finds the cap an over-cap reason names: "max_turns 3 exceeded: 5
+// turns", "max_usd 2.5 exceeded: 3 spent". Both servers word it from the caps
+// in force when the step went over; it names the first figure that was over.
+var reasonRe = regexp.MustCompile(`\b(max_turns|max_usd) (\S+) exceeded\b`)
+
+// reasonCap is the figure a reason says the step is over and the cap it names
+// for it, ok false when the reason says neither.
+func reasonCap(reason string) (name string, limit float64, ok bool) {
+	m := reasonRe.FindStringSubmatch(reason)
+	if m == nil {
+		return "", 0, false
+	}
+	v, err := strconv.ParseFloat(m[2], 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return "", 0, false
+	}
+	return m[1], v, true
 }
 
 // money is a dollar amount as a person reads it: cents at least, and more
