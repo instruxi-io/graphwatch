@@ -96,6 +96,7 @@ export function word(value) {
 
 export const graphsArgs = (flags) => ["graphs", "--json", ...flags];
 export const inboxArgs = (graph, flags) => ["inbox", word(graph), "--json", ...flags];
+export const showArgs = (graph, node, flags) => ["nodes", "show", word(graph), word(node), "--json", ...flags];
 export const nodesArgs = (graph, flags) => ["nodes", word(graph), "--json", ...flags];
 /** `epoch` 0 is the current one; `all` unfolds everything, `opened` some finished steps. */
 export const snapshotArgs = (graph, flags, { epoch = 0, all = false, opened = [] } = {}) => [
@@ -215,6 +216,15 @@ export function stepClass(node, heldWhy) {
   if (node.work_state === "looking_for_work") return node.type === "gate" ? "decide" : "ready";
   if (node.work_state) return BY_WORK[node.work_state] ?? "waiting";
   return null;
+}
+
+/**
+ * How one step is listed: { mark, label, color (a theme key) }.
+ */
+export function stepLookOf(node, heldWhy) {
+  const c = stepClass(node, heldWhy);
+  const [, mark, label, color] = STATES.find(([name]) => name === c) ?? ["", "·", "other", "dim"];
+  return { mark, label, color };
 }
 
 /**

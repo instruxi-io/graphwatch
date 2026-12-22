@@ -63,18 +63,18 @@ test("run starts nothing until confirmed, and a second click does not confirm", 
 test("a cancelled, moved or refused run", async () => {
   const { world, panel, starts } = machine({ start: { code: 2, stdout: "ok  a: fine\nfail  repo: no such repo\n", stderr: "enforcer dispatch: preflight failed, nothing started\n" } });
   await panel.tick();
-  panel.askRun(1, "");
+  panel.askRun(1, "~/code");
   panel.cancelRun();
   world.clock += 1000;
   await panel.startRun();
-  panel.askRun(1, "");
+  panel.askRun(1, "~/code");
   world.clock += 1000;
   world.port = 7000;
   await panel.startRun();
   assert.equal(starts().length, 0);
   assert.match(panel.runError, /moved/);
   await panel.tick();
-  panel.askRun(1, "");
+  panel.askRun(1, "~/code");
   world.clock += 1000;
   await panel.startRun();
   assert.match(panel.runError, /no such repo/);
@@ -165,7 +165,7 @@ test("a graph tab sees its plan's dispatcher, started by slug, and starts no sec
   };
   const tab = new Panel(panel.host, () => {}, "lite", { endpoint: "lite", base: "", keyFile: "", graph: "g1", name: "A" });
   await tab.tick();
-  tab.askRun(1, "");
+  tab.askRun(1, "~/code");
   assert.match(tab.runAsk.sentence, /costs real money/);
   // Started in a terminal between the question and the confirm.
   world.running = "running: a-plan on http://127.0.0.1:7717   (x)\n";
@@ -179,4 +179,83 @@ test("a graph tab sees its plan's dispatcher, started by slug, and starts no sec
   await tab.stopRun();
   // The stop script is given the name alone.
   assert.deepEqual(world.dispatched.at(-1).words, ["a-plan"]);
+});
+
+test("there is no default folder: nothing starts until one is given", async () => {
+  const { world, panel, starts } = machine();
+  await panel.tick();
+  panel.askRun(1, "");
+  assert.match(panel.runAsk.why, /no default/);
+  world.clock += 1000;
+  await panel.startRun();
+  assert.equal(starts().length, 0);
+  assert.match(panel.runError, /no default/);
+  panel.updateRun(2, "code");
+  assert.match(panel.runAsk.why, /absolute/);
+  panel.updateRun(2, "~/code");
+  assert.equal(panel.runAsk.why, "");
+  await panel.startRun();
+  assert.deepEqual(starts()[0].words, ["g1", "--workers", "2", "--attend", "--repo-root", "/h/code"]);
+});
+
+/** A machine whose gwlite previews and does a reset of epoch 3. */
+function looping(over) {
+  const made = machine(over);
+  const resets = [];
+  const exec = made.panel.host.exec;
+  made.panel.host.exec = async (cmd, args, opts) => {
+    if (cmd !== "/b/gwlite" || args[0] !== "reset") return exec(cmd, args, opts);
+    resets.push(args);
+    if (args.includes("--confirm-epoch")) return ok('{"state":"reset","epoch":"4"}');
+    return ok(JSON.stringify({ state: "preview", epoch: "3", would: { epoch: 4, nodes_reset: 6, runs_cancelled: 0, needs_force: Boolean(made.world.busy), lost: [{ key: "taste", detail: "waits for a decision" }] } }));
+  };
+  return { ...made, resets };
+}
+
+test("a new epoch is previewed, confirmed, and can be run at once", async () => {
+  const { world, panel, starts, resets } = looping();
+  await panel.tick();
+  await panel.askEpoch();
+  assert.match(panel.epochAsk.sentence, /Start epoch 4 .*6 steps go back to unrun. Epoch 3 and its runs stay/);
+  assert.deepEqual(panel.epochAsk.lost, ["taste: waits for a decision"]);
+  await panel.startEpoch(); // too soon: a double click
+  assert.equal(resets.length, 1);
+  world.clock += 1000;
+  await panel.startEpoch({ run: true, workers: 1, folder: "" });
+  assert.equal(resets.length, 1, "no epoch for a run that cannot follow");
+  await panel.startEpoch({ run: true, workers: 2, folder: "~/code" });
+  assert.deepEqual(resets[1], ["reset", "g1", "--json", "--confirm-epoch", "3", "--home", "/h/lite"]);
+  assert.deepEqual(starts().map((d) => d.words), [["g1", "--workers", "2", "--attend", "--repo-root", "/h/code"]]);
+  assert.equal(panel.epochAsk, null);
+  assert.ok(!resets.some((a) => a.includes("--force")));
+});
+
+test("no new epoch over a live dispatcher or running work", async () => {
+  const live = looping({ running: "running: g1   (x)\n" });
+  await live.panel.tick();
+  await live.panel.askEpoch();
+  assert.match(live.panel.runError, /Stop it first/);
+  assert.equal(live.resets.length, 0);
+  const busy = looping({ busy: true });
+  await busy.panel.tick();
+  await busy.panel.askEpoch();
+  assert.equal(busy.panel.epochAsk, null);
+  assert.match(busy.panel.runError, /still running/);
+});
+
+test("the chosen step's details are read by id", async () => {
+  const { panel } = machine();
+  const exec = panel.host.exec;
+  const asked = [];
+  panel.host.exec = async (cmd, args, opts) => {
+    if (args[0] !== "nodes" || args[1] !== "show") return exec(cmd, args, opts);
+    asked.push(args.slice(0, 4));
+    return ok('{"node":{"description":"d"},"runs":[]}');
+  };
+  await panel.tick();
+  await panel.showStep("n1");
+  assert.deepEqual(asked[0], ["nodes", "show", "g1", "n1"]);
+  assert.equal(panel.step.node.description, "d");
+  await panel.showStep("");
+  assert.equal(panel.step, null);
 });

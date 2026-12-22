@@ -66,7 +66,7 @@ export function statusLines(stdout) {
 export function runSentence({ name, workers, folder }) {
   return `Start real workers for plan “${name}” on Lite on this computer? This runs up to ${workers} model worker${workers === 1 ? "" : "s"}`
     + ` through \`enforcer dispatch\`, which costs real money until the plan finishes or you stop it.`
-    + ` They run commands and change files under ${folder}, and may push branches and open pull requests.`;
+    + ` They run commands and change files under ${folder || "the folder you choose"}, and may push branches and open pull requests.`;
 }
 
 /** The id in `gwlite import`'s "imported <slug> (<id>) hash …". */

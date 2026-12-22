@@ -7,14 +7,15 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import {
-  exec, hc, readTextFile, pickFiles, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
+  exec, hc, readTextFile, pickFiles, shared, setShared, theme, settings, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
-import { POLL_MS, itemView, stepCounts, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
+import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
 import { itemsFor } from "./graph-layout.js";
+import { button, pill, stepSections } from "./cards.js";
 import { sample, sampleGraph } from "./sample.js";
 
 const SAVED = "graphwatch.endpoints";
@@ -28,6 +29,9 @@ const FOLDER = "graphwatch.folder"; // where workers work
 const VIEW = "graphwatch.view"; // how a graph tab draws
 const DRAFT = "graphwatch.draft"; // the plan being drafted from a description
 const RETRY_MS = 250;
+const NARROW = 720; // under this the panel is one column
+const LIST = 300; // the plan list's width beside the chosen plan
+const STEPS_LISTED = 80;
 
 export default class GraphWatch extends View {
   init(_props, cx) {
@@ -42,6 +46,9 @@ export default class GraphWatch extends View {
     this.planFrom = "describe"; // or "file"
     this.areas = {};
     this.workers = 1;
+    this.width = 1100;
+    this.detail = false; // narrow: the chosen plan is on screen, not the list
+    this.menu = false; // the endpoint menu
     this.focus = null; // asked for and not yet shown
     this.focused = 0;
     this.keys = cx.focus_handle();
@@ -92,6 +99,7 @@ export default class GraphWatch extends View {
       if (id === this.step) return;
       this.step = id;
       this.panel.message = "";
+      this.stepChanged = true;
       // A question asked about another step is not left waiting out of sight.
       if (this.panel.confirm) this.panel.cancel();
       this.redraw = true;
@@ -163,6 +171,15 @@ export default class GraphWatch extends View {
         this.flush(cx);
       });
     }
+    if (this.stepChanged) {
+      this.stepChanged = false;
+      cx.spawn(async (cx) => {
+        await this.panel.showStep(this.step);
+        this.flush(cx);
+      });
+    }
+    // Nor does what is typed into the run question change its sentence by itself.
+    if (this.panel.runAsk) this.panel.updateRun(this.workers, this.value("folder"));
     // A field's typing does not redraw the list by itself.
     if (this.value("filter") !== this.filter) {
       this.filter = this.value("filter");
@@ -217,7 +234,7 @@ export default class GraphWatch extends View {
     this.makeInputs();
     const read = this.pinned && this.panel.snapshot();
     const history = this.pinned ? this.panel.timeline() : null;
-    const drawn = read && `${read.text}\u0000${history?.text ?? ""}\u0000${history?.error ?? ""}\u0000${JSON.stringify(this.panel.drawing)}`;
+    const drawn = read && `${read.text}\u0000${history?.text ?? ""}\u0000${history?.error ?? ""}\u0000${JSON.stringify(this.panel.drawing)}\u0000${JSON.stringify(this.panel.step)}\u0000${JSON.stringify(this.toolbar())}`;
     if (read && (drawn !== this.drawnText || this.focus)) {
       this.drawnText = drawn;
       const focus = this.focus ? this.focusStep(read.data) : null;
@@ -226,6 +243,7 @@ export default class GraphWatch extends View {
         snapshot: read.data, onSelect: this.onStep, onView: this.onView, onDraw: this.onDraw, view: this.mode, focus,
         folds: this.panel.drawing,
         timeline: history?.data ?? null, timelineError: history?.error ?? "",
+        actions: this.toolbar(), stepInfo: this.panel.step,
       });
     }
     cx.notify();
@@ -242,7 +260,7 @@ export default class GraphWatch extends View {
   }
 
   makeInputs() {
-    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["draft.folder", "folder to save in (optional), e.g. Work/Releases"], ["folder", "folder to work in (default ~/apps)"]]) {
+    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["draft.folder", "folder to save in (optional), e.g. Work/Releases"], ["folder", "folder the workers work in (required)"]]) {
       this.input(key, label);
     }
     for (const [key, placeholder] of [["prompt", "What should the plan get done?"], ["changes", "Ask for changes, or answer the planner"]]) {
@@ -369,28 +387,6 @@ export default class GraphWatch extends View {
     return this.newPlan && p.endpoint().id === "lite" && Boolean(p.lite?.running && p.tools?.gwlite);
   }
 
-  renderNewPlan(t) {
-    const p = this.panel;
-    if (p.endpoint().id !== "lite") return [this.note("New plan files into Lite on this computer only.", t.dim)];
-    if (!p.lite?.running || !p.tools?.gwlite) return [];
-    const open = this.button("new", this.newPlan ? "← Back to plans" : p.draft ? "New plan… (draft waiting)" : "New plan…", t, () => {
-      this.newPlan = !this.newPlan;
-      p.importError = "";
-      p.draftError = "";
-      if (!this.newPlan) this.keys.focus();
-      this.redraw = true;
-    });
-    const head = h_flex().w_full().flex_none().gap(6).items_center().child(open);
-    if (!this.newPlan) return [head];
-    const tab = (id, label) => this.button(`from-${id}`, label, t, () => {
-      this.planFrom = id;
-      this.redraw = true;
-    }, this.planFrom === id);
-    head.child(div().flex_1()).child(tab("describe", "Describe it")).child(tab("file", "Import file"));
-    const body = v_flex().w_full().flex_none().gap(8);
-    return [head, body.children(this.planFrom === "file" ? this.renderImport(t) : this.renderDraft(t))];
-  }
-
   renderImport(t) {
     const p = this.panel;
     return [
@@ -483,46 +479,6 @@ export default class GraphWatch extends View {
     return out;
   }
 
-  /** Run: the dispatcher of the chosen plan, and starting or stopping it. */
-  renderRun(t) {
-    const p = this.panel;
-    const why = p.runBlocker();
-    if (why) return [this.note(why, t.dim)];
-    const run = p.runs[p.selected];
-    const out = [];
-    const mine = `http://127.0.0.1:${p.lite.port}`;
-    if (run?.server) {
-      out.push(h_flex().w_full().flex_none().gap(8).items_center()
-        .child(div().flex_1().min_w(0).font_semibold().text_color(t.ansi3).child(run.stopping ? "Stopping: running workers finish, no new ones start." : "The dispatcher is running."))
-        .child(run.stopping ? div() : this.button("stop", p.runBusy === "stop" ? "Stopping…" : "Stop", t, () => p.stopRun())));
-      if (run.server !== mine) out.push(this.note(`Started when Lite was at ${run.server}; it cannot reach Lite there now. Stop it, then run again.`, t.blocked));
-    } else if (p.runAsk) {
-      // Cancel sits where Run was, so a second click starts nothing.
-      out.push(v_flex().w_full().flex_none().gap(6).p(10).rounded(8).border(1).border_color(t.accent).bg(t.raised)
-        .child(div().w_full().font_semibold().child(p.runAsk.sentence))
-        .child(h_flex().w_full().gap(8)
-          .child(this.button("run-no", "Cancel", t, () => p.cancelRun()))
-          .child(div().flex_1())
-          .child(this.button("run-yes", p.runBusy === "start" ? "Checking and starting…" : "Start workers", t, () => p.startRun(), true))));
-    } else {
-      out.push(h_flex().w_full().flex_none().gap(6).items_center()
-        .child(this.button("run", "Run…", t, () => {
-          setShared(FOLDER, this.value("folder"));
-          p.askRun(this.workers, this.value("folder"));
-        }))
-        .child(div().flex_none().text_color(t.muted).child("workers"))
-        .children([1, 2, 3].map((n) => this.button(`w-${n}`, String(n), t, () => {
-          this.workers = n;
-          this.redraw = true;
-        }, this.workers === n)))
-        .child(div().flex_1().min_w(0).child(this.field("folder", t))));
-    }
-    if (run?.lines.length) out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).children(run.lines.map((l) => div().w_full().child(l))));
-    if (run?.error) out.push(this.note(run.error, t.blocked));
-    if (p.runError) out.push(this.note(p.runError, t.blocked));
-    return out;
-  }
-
   /** Runs the command `make` gives, or shows why not. One at a time: a double click opens one tab. */
   async launch(make) {
     if (this.opening) return;
@@ -548,11 +504,8 @@ export default class GraphWatch extends View {
     this.redraw = true;
   }
 
-  button(id, label, t, onClick, primary = false) {
-    const bg = primary ? t.solid : t.raised;
-    return h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(6).border(1).border_color(primary ? t.solid : t.input)
-      .bg(bg).text_color(primary ? t.solid_foreground : t.foreground).cursor_pointer().hover((s) => s.opacity(0.85))
-      .on_click((_e, cx) => this.act(cx, onClick)).child(label);
+  button(id, label, t, onClick, primary = false, more = {}) {
+    return button(id, label, t, (cx) => this.act(cx, onClick), { primary, ...more });
   }
 
   field(key, t) {
@@ -565,30 +518,48 @@ export default class GraphWatch extends View {
     return div().w_full().flex_none().text_color(color).child(text);
   }
 
+  /** The endpoints as one small menu: its button, and under the header its list when open. */
+  endpointButton(t) {
+    const p = this.panel;
+    const e = p.endpoint();
+    const dot = e.kind !== "lite" ? "" : p.lite?.running ? "● " : "○ ";
+    const name = e.id === "lite" ? "Lite" : e.name;
+    return this.button("ep-menu", `${dot}${name} ${this.menu ? "▴" : "▾"}`, t, () => {
+      this.menu = !this.menu;
+      this.adding = false;
+      this.addError = "";
+      this.redraw = true;
+    }, false, { small: true });
+  }
+
   renderEndpoints(t) {
     const p = this.panel;
-    const chips = p.endpoints().map((e) => {
-      const on = e.id === p.endpoint().id;
-      return this.button(`ep-${e.id}`, e.name, t, () => {
-        setShared(LAST, e.id);
-        return p.setEndpoint(e.id);
-      }, on);
-    });
-    chips.push(this.button("ep-add", this.adding ? "Cancel" : "Add…", t, () => {
+    if (!this.menu) return [];
+    const e = p.endpoint();
+    const rows = p.endpoints().map((x) => h_flex().id(`ep-${x.id}`).w_full().h(26).px(8).gap(8).items_center().rounded(6)
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .when(x.id === e.id, (el) => el.bg(t.selected))
+      .on_click((_e, cx) => this.act(cx, () => {
+        this.menu = false;
+        setShared(LAST, x.id);
+        this.redraw = true;
+        return p.setEndpoint(x.id);
+      }))
+      .child(div().flex_none().child(x.name))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(x.base ?? "")));
+    const menu = v_flex().w_full().flex_none().gap(2).p(8).rounded(10).border(1).border_color(t.border).bg(t.raised).children(rows);
+    if (e.id === "hosted") menu.child(this.note("graphwatch's own server and sign-in (run `graphwatch login` once).", t.dim));
+    if (e.id === "lite" && p.lite?.running) menu.child(this.note(`Lite is running on port ${p.lite.port}.`, t.dim));
+    const tail = h_flex().w_full().gap(8).justify_end();
+    if (!["lite", "hosted"].includes(e.id)) tail.child(this.button("ep-remove", `Remove ${e.name}`, t, () => p.removeEndpoint(e.id)));
+    tail.child(this.button("ep-add", this.adding ? "Cancel" : "Add…", t, () => {
       this.adding = !this.adding;
       this.addError = "";
       this.redraw = true;
     }));
-    const out = [h_flex().w_full().flex_none().flex_wrap().gap(6).children(chips)];
-    const e = p.endpoint();
-    if (!["lite", "hosted"].includes(e.id)) {
-      out.push(h_flex().w_full().gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${e.base}${e.keyFile ? ` · key file ${e.keyFile}` : ""}`))
-        .child(this.button("ep-remove", "Remove", t, () => p.removeEndpoint(e.id))));
-    }
-    if (e.id === "hosted") out.push(this.note("graphwatch's own server and sign-in (run `graphwatch login` once).", t.dim));
+    menu.child(tail);
     if (this.adding) {
-      out.push(v_flex().w_full().flex_none().gap(4)
+      menu.child(v_flex().w_full().flex_none().gap(4)
         .child(this.field("add.name", t))
         .child(this.field("add.base", t))
         .child(this.field("add.key", t))
@@ -597,6 +568,7 @@ export default class GraphWatch extends View {
             this.addError = p.addEndpoint({ name: this.value("add.name"), base: this.value("add.base"), keyFile: this.value("add.key") });
             if (!this.addError) {
               this.adding = false;
+              this.menu = false;
               setShared(LAST, p.endpointId);
               for (const k of ["add.name", "add.base", "add.key"]) this.inputs[k].set_value("");
             }
@@ -604,21 +576,28 @@ export default class GraphWatch extends View {
           }, true))
           .child(div().flex_1().text_color(t.blocked).child(this.addError))));
     }
-    return out;
+    return [menu];
   }
 
-  renderLite(t) {
+  /** Only when something is wrong: a running Lite says nothing here. */
+  renderStatus(t) {
     const p = this.panel;
-    if (p.endpoint().kind !== "lite") return [];
-    if (!p.lite) return [this.note("Looking for Graph Watch Lite…", t.dim)];
-    if (p.lite.running) return [this.note(`Lite is running on port ${p.lite.port}.`, t.dim)];
-    const out = [this.note(p.lite.reason, t.muted)];
-    if (p.tools?.gwlite) {
-      out.push(h_flex().child(this.button("start", p.starting ? "Starting…" : "Start Lite", t, () => p.startLite(), true)));
-    } else {
-      out.push(this.note("gwlite was not found on PATH, in ~/.local/bin, ~/go/bin or the Graph Watch Lite app. Install Graph Watch Lite to start it here.", t.blocked));
+    const out = [];
+    if (p.endpoint().kind === "lite" && !p.lite) out.push(this.note("Looking for Graph Watch Lite…", t.dim));
+    else if (p.endpoint().kind === "lite" && !p.lite.running) {
+      out.push(this.note(p.lite.reason, t.muted));
+      if (p.tools?.gwlite) {
+        out.push(h_flex().child(this.button("start", p.starting ? "Starting…" : "Start Lite", t, () => p.startLite(), true)));
+      } else {
+        out.push(this.note("gwlite was not found on PATH, in ~/.local/bin, ~/go/bin or the Graph Watch Lite app. Install Graph Watch Lite to start it here.", t.blocked));
+      }
+      if (p.startError) out.push(this.note(p.startError, t.blocked));
     }
-    if (p.startError) out.push(this.note(p.startError, t.blocked));
+    if (p.tools && !p.tools.graphwatch) {
+      out.push(this.note("graphwatch was not found on PATH, in ~/.local/bin, ~/go/bin, /usr/local/bin or /opt/homebrew/bin.", t.blocked));
+      out.push(this.note("Install it with `go install github.com/instruxi-io/graphwatch@latest`, or take a binary from github.com/instruxi-io/graphwatch/releases. This panel finds it on its next look.", t.muted));
+    }
+    if (p.graphsError) out.push(this.note(p.graphsError, t.blocked));
     return out;
   }
 
@@ -627,10 +606,11 @@ export default class GraphWatch extends View {
     const p = this.panel;
     if (p.loaded && p.graphs.length === 0) return [this.note("No graphs on this endpoint.", t.dim)];
     if (!p.graphs.length) return [];
-    const needing = (n) => (n > 0 ? `${n} need${n === 1 ? "s" : ""} you` : "");
-    const row = (id, depth) => h_flex().id(id).w_full().flex_none().h(26).pr(8).pl(8 + 12 * depth).gap(6).items_center()
-      .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover));
+    const needing = (n) => (n > 0 ? String(n) : "");
+    const row = (id, depth) => h_flex().id(id).w_full().flex_none().h(28).pr(8).pl(6 + 12 * depth).gap(6).items_center()
+      .rounded(8).cursor_pointer().hover((s) => s.bg(t.hover));
     const name = (text) => div().flex_1().min_w(0).truncate().child(text);
+    const count = (n) => div().flex_none().text_color(t.blocked).font_semibold().child(needing(n));
     const tree = directory(p.graphs, p.counts, p.closedFolders(), this.filter);
     const cursor = this.cursorIn(tree);
     const rows = tree.map((r) => {
@@ -643,46 +623,86 @@ export default class GraphWatch extends View {
           }))
           .child(div().w(10).flex_none().text_color(t.muted).child(r.open ? "▾" : "▸"))
           .child(name(r.name).font_semibold())
-          .child(div().flex_none().text_color(t.blocked).child(`${needing(r.needs)}${r.partial ? " …" : ""}`))
-          .child(div().flex_none().text_color(t.dim).child(String(r.count)));
+          .child(count(r.needs))
+          .child(div().flex_none().text_color(t.dim).child(`${r.count}${r.partial ? " …" : ""}`));
       }
       const g = r.graph;
       const c = p.counts[g.id];
       const n = c?.items?.length;
-      const mark = c?.error ? "?" : n === undefined ? "…" : needing(n);
-      return row(`g-${g.id}`, r.depth)
-        .when(g.id === p.selected, (el) => el.bg(cursor.startsWith("f:") ? t.hover : t.selected))
+      const el = row(`g-${g.id}`, r.depth)
+        .when(g.id === p.selected, (x) => x.bg(cursor.startsWith("f:") ? t.hover : t.selected))
         .on_click((_e, cx) => this.act(cx, () => {
           this.openError = "";
           this.cursor = rowKey(r);
+          this.newPlan = false;
+          this.detail = true;
+          this.redraw = true;
           return p.select(g.id);
         }))
         .child(div().w(10).flex_none())
         .child(name(graphLabel(g, p.graphs)))
-        .when(Boolean(r.where), (el) => el.child(div().flex_none().text_color(t.dim).child(r.where)))
-        .child(div().flex_none().text_color(n > 0 ? t.blocked : t.dim).child(mark));
+        .when(Boolean(r.where), (x) => x.child(div().flex_none().text_color(t.dim).child(r.where)));
+      if (c?.error) el.child(div().flex_none().text_color(t.blocked).child("?"));
+      else el.child(n === undefined ? div().flex_none().text_color(t.dim).child("…") : count(n));
+      return el;
     });
-    return [
-      this.field("filter", t),
-      rows.length
-        ? v_flex().id("graphs").w_full().flex_none().max_h(240).overflow_y_scroll().track_scroll(this.list).children(rows)
-        : this.note(`No graph matches "${this.filter.trim()}".`, t.dim),
-    ];
+    return [rows.length
+      ? v_flex().id("graphs").w_full().flex_1().min_h(0).gap(1).overflow_y_scroll().track_scroll(this.list).children(rows)
+      : this.note(`No graph matches "${this.filter.trim()}".`, t.dim)];
   }
 
+  /** The left column: the filter and New plan above the tree. */
+  renderList(t) {
+    const p = this.panel;
+    const canPlan = p.endpoint().id === "lite" && Boolean(p.lite?.running && p.tools?.gwlite);
+    const head = h_flex().w_full().flex_none().gap(6).items_center()
+      .child(div().flex_1().min_w(0).child(p.graphs.length ? this.field("filter", t) : div()));
+    if (canPlan) {
+      head.child(this.button("new", this.newPlan ? "Close" : p.draft ? "+ Draft" : "+ New", t, () => {
+        this.newPlan = !this.newPlan;
+        this.detail = true;
+        p.importError = "";
+        p.draftError = "";
+        if (!this.newPlan) this.keys.focus();
+        this.redraw = true;
+      }));
+    }
+    return v_flex().h_full().min_h(0).gap(8).p(12).child(head).children(this.renderGraphs(t));
+  }
+
+  /** The right side while a plan is being made. */
+  renderNewPlan(t) {
+    const tab = (id, label) => this.button(`from-${id}`, label, t, () => {
+      this.planFrom = id;
+      this.redraw = true;
+    }, this.planFrom === id);
+    return v_flex().id("new-plan").size_full().overflow_y_scroll().p(16).gap(10)
+      .child(h_flex().w_full().flex_none().gap(8).items_center()
+        .child(div().flex_1().text_size(18).font_semibold().child("New plan"))
+        .child(tab("describe", "Describe it")).child(tab("file", "Import file")))
+      .children(this.planFrom === "file" ? this.renderImport(t) : this.renderDraft(t));
+  }
+
+  /** A card as the app draws what needs you: a titled mark, what is asked, the answers. */
   renderItem(item, t) {
     const p = this.panel;
     const view = itemView(item);
     const asking = p.confirm?.item === item.id;
-    const card = v_flex().w_full().flex_none().gap(6).p(10).rounded(8).border(1).border_color(asking ? t.accent : t.border).bg(t.raised)
-      .child(h_flex().w_full().gap(8).items_center()
-        .child(div().flex_none().text_color(t.ansi3).child(item.type === "gate" ? "◇" : item.type === "held" ? "◫" : "◈"))
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(item.node || "the graph"))
-        .child(div().flex_none().text_color(t.dim).child(view.kind)))
-      .child(div().w_full().child(view.title));
+    const gate = item.type === "gate";
+    const heading = gate ? (view.kind === "held gate" ? "Held gate" : "Needs your decision")
+      : item.type === "held" ? "Held" : "Needs review";
+    const sub = [item.node || "the graph", gate ? (view.kind === "held gate" ? "decided, and not to go on" : "every prerequisite is done") : view.kind.replace(/_/g, " ")];
+    const head = h_flex().w_full().gap(10).items_start()
+      .child(div().flex_none().text_size(16).text_color(t.ansi3).child(gate ? "◇" : item.type === "held" ? "◫" : "◈"))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().w_full().truncate().text_size(14).font_semibold().child(heading))
+        .child(div().w_full().truncate().text_color(t.dim).child(sub.join(" · "))));
     if (!this.pinned && (item.node || item.type !== "review")) {
-      card.child(h_flex().child(this.button(`show-${item.id}`, "Show in plan", t, () => this.show(item))));
+      head.child(this.button(`show-${item.id}`, "Show in plan", t, () => this.show(item), false, { small: true }));
     }
+    const card = v_flex().w_full().flex_none().gap(10).p(14).rounded(16).border(1).border_color(asking ? t.accent : t.input).bg(t.raised)
+      .child(head)
+      .child(div().w_full().text_size(13).child(view.title));
     if (view.detail) card.child(div().w_full().text_color(t.muted).child(view.detail));
     if (view.none) card.child(div().w_full().text_color(t.dim).child(view.none));
     else if (p.stale(p.selected)) card.child(div().w_full().text_color(t.dim).child("Not answerable until it is read again."));
@@ -694,52 +714,209 @@ export default class GraphWatch extends View {
           .child(this.button(`yes-${item.id}`, p.answering ? "Sending…" : "Confirm", t, () => p.answer(), true)));
     } else {
       for (const f of view.fields) card.child(this.field(`${item.id}.${f.name}`, t));
-      card.child(h_flex().w_full().flex_wrap().gap(6).children(view.buttons.map((word, i) =>
-        this.button(`a-${item.id}-${i}`, word, t, () => {
-          const values = Object.fromEntries(view.fields.map((f) => [f.name, this.value(`${item.id}.${f.name}`)]));
-          p.ask(item, word, values);
-        }))));
+      const answers = view.buttons.map((word, i) => this.button(`a-${item.id}-${i}`, word, t, () => {
+        const values = Object.fromEntries(view.fields.map((f) => [f.name, this.value(`${item.id}.${f.name}`)]));
+        p.ask(item, word, values);
+      }, i === 0, { wide: gate }));
+      card.child((gate ? v_flex() : h_flex().flex_wrap()).w_full().gap(8).children(answers));
     }
     if (p.errors[item.id]) card.child(div().w_full().text_color(t.blocked).child(p.errors[item.id]));
     return card;
   }
 
-  renderSelected(t) {
-    const p = this.panel;
-    const graph = p.graphs.find((g) => g.id === p.selected);
-    if (!graph) return [];
-    const c = p.counts[graph.id];
-    const out = [
-      h_flex().w_full().flex_none().gap(8).items_center().pt(6).border_t(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(planName(graph, p.graphs)))
-        .child(this.button("open", "Open", t, () => this.open(), true))
-        .child(this.button("terminal", "Terminal view", t, () => this.terminal())),
-      h_flex().w_full().flex_none().flex_wrap().gap(10).children(
-        stepCounts(p.nodes[graph.id], c?.items).map((s) => h_flex().gap(4)
-          .child(div().text_color(t[s.color]).child(s.mark))
-          .child(div().text_color(t.muted).child(`${s.n} ${s.label}`)))),
-      ...this.renderRun(t),
+  /** How many workers, and where: asked in the question, not kept on the bar. */
+  runChoices(t) {
+    return [
+      h_flex().w_full().gap(6).items_center()
+        .child(div().flex_none().text_color(t.muted).child("Workers"))
+        .children([1, 2, 3].map((n) => this.button(`w-${n}`, String(n), t, () => {
+          this.workers = n;
+          this.panel.updateRun(n, this.value("folder"));
+          this.redraw = true;
+        }, this.workers === n, { small: true }))),
+      div().w_full().text_color(t.muted).child("Folder"),
+      this.field("folder", t),
     ];
-    if (this.openError) out.push(this.note(this.openError, t.blocked));
-    if (p.message) out.push(this.note(p.message, t.ansi6));
-    if (c?.error) out.push(this.note(c.error, t.blocked));
-    if (c?.items) {
-      out.push(this.note(c.items.length ? `Needs you (${c.items.length})` : "Nothing needs you.", t.foreground));
-      out.push(...c.items.map((item) => this.renderItem(item, t)));
+  }
+
+  /** The open question before workers or a new epoch, or null. */
+  renderAsk(t) {
+    const p = this.panel;
+    const card = () => v_flex().w_full().flex_none().gap(8).p(14).rounded(16).border(1).border_color(t.accent).bg(t.raised);
+    const go = () => {
+      setShared(FOLDER, this.value("folder"));
+      return { workers: this.workers, folder: this.value("folder") };
+    };
+    if (p.runAsk) {
+      const c = p.runAsk;
+      return card()
+        .child(div().w_full().text_size(14).font_semibold().child("Run this plan"))
+        .children(this.runChoices(t))
+        .child(div().w_full().child(c.sentence))
+        .when(Boolean(c.why), (el) => el.child(div().w_full().text_color(t.ansi3).child(c.why)))
+        // Cancel sits where Run was, so a second click starts nothing.
+        .child(h_flex().w_full().gap(8)
+          .child(this.button("run-no", "Cancel", t, () => p.cancelRun()))
+          .child(div().flex_1())
+          .child(this.button("run-yes", p.runBusy === "start" ? "Checking and starting…" : "Start workers", t, () => {
+            const { workers, folder } = go();
+            p.updateRun(workers, folder);
+            return p.startRun();
+          }, true, { off: Boolean(c.why) })));
     }
+    if (p.epochAsk) {
+      const c = p.epochAsk;
+      const canRun = !p.runBlocker();
+      const out = card()
+        .child(div().w_full().text_size(14).font_semibold().child("New epoch"))
+        .child(div().w_full().child(c.sentence));
+      if (c.lost.length) {
+        out.child(div().w_full().text_color(t.ansi3).child("Set aside by this:"))
+          .children(c.lost.slice(0, 5).map((l) => div().w_full().text_color(t.muted).child(`• ${l}`)));
+      }
+      if (canRun) {
+        out.children(this.runChoices(t))
+          .child(div().w_full().text_color(t.muted).child(
+            `“New epoch and run” also starts up to ${this.workers} model worker${this.workers === 1 ? "" : "s"}, which costs real money until the plan finishes or you stop it. They run commands and change files under that folder, and may push branches and open pull requests.`));
+      }
+      if (c.why) out.child(div().w_full().text_color(t.ansi3).child(c.why));
+      const busy = p.runBusy === "epoch" || p.runBusy === "start";
+      const row = h_flex().w_full().flex_wrap().gap(8)
+        .child(this.button("epoch-no", "Cancel", t, () => p.cancelRun()))
+        .child(div().flex_1())
+        .child(this.button("epoch-yes", busy ? "Starting…" : "New epoch only", t, () => p.startEpoch()));
+      if (canRun) row.child(this.button("epoch-run", "New epoch and run", t, () => p.startEpoch({ run: true, ...go() }), true));
+      return out.child(row);
+    }
+    return null;
+  }
+
+  /** Run, Stop and New epoch as they stand, for the graph tab's header. */
+  toolbar() {
+    const p = this.panel;
+    const read = this.pinned && p.snapshot();
+    if (!read || p.drawing.epoch || read.data.history) return null;
+    const act = (work) => (cx) => this.act(cx, work);
+    const run = p.runs[p.selected];
+    const list = [];
+    if (!p.epochBlocker() && !run?.server) {
+      list.push({ id: "epoch-new", label: p.runBusy === "preview" ? "Reading…" : "New epoch…", on: act(() => p.askEpoch()) });
+    }
+    if (run?.server) {
+      if (!run.stopping) list.push({ id: "stop", label: p.runBusy === "stop" ? "Stopping…" : "Stop", on: act(() => p.stopRun()) });
+    } else if (!p.runBlocker()) {
+      list.push({ id: "run", label: "Run…", primary: true, on: act(() => this.askRun()) });
+    }
+    return { note: run?.server ? (run.stopping ? "Stopping…" : "Dispatcher running") : "", list };
+  }
+
+  askRun() {
+    this.panel.askRun(this.workers, this.value("folder"));
+    this.redraw = true;
+  }
+
+  /** The dispatcher of the chosen plan: what it says, and what is wrong. */
+  runLines(t) {
+    const p = this.panel;
+    const run = p.runs[p.selected];
+    const out = [];
+    if (run?.server) {
+      out.push(this.note(run.stopping ? "Stopping: running workers finish, no new ones start." : "The dispatcher is running.", t.ansi3));
+      const mine = p.lite ? `http://127.0.0.1:${p.lite.port}` : "";
+      if (run.server !== mine) out.push(this.note(`Started when Lite was at ${run.server}; it cannot reach Lite there now. Stop it, then run again.`, t.blocked));
+    }
+    if (run?.lines.length) out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).children(run.lines.map((l) => div().w_full().child(l))));
+    if (run?.error) out.push(this.note(run.error, t.blocked));
+    if (p.runError) out.push(this.note(p.runError, t.blocked));
     return out;
   }
 
-  /** Run and Stop above the drawing. An earlier epoch has neither. */
-  renderTabRun(t, read) {
+  /** Pinned under the chosen plan: the question, or Run or Stop and New epoch. */
+  renderRunBar(t) {
     const p = this.panel;
-    if (p.drawing.epoch || read?.data.history) return [this.note("Run and Stop are for the current epoch.", t.dim)];
-    // Until Lite is found, its own line says what is wrong.
-    if (p.endpoint().id === "lite" && !(p.tools && p.lite?.running)) return [];
-    return this.renderRun(t);
+    const bar = v_flex().id("run-bar").w_full().flex_none().max_h(380).overflow_y_scroll()
+      .px(16).py(10).gap(8).border_t(1).border_color(t.border).children(this.runLines(t));
+    const ask = this.renderAsk(t);
+    if (ask) return bar.child(ask);
+    const why = p.runBlocker();
+    if (why) bar.child(this.note(why, t.dim));
+    const run = p.runs[p.selected];
+    const row = h_flex().w_full().flex_none().gap(8).items_center().justify_end();
+    if (run?.server) {
+      if (!run.stopping) row.child(this.button("stop", p.runBusy === "stop" ? "Stopping…" : "Stop", t, () => p.stopRun()));
+    } else {
+      if (!p.epochBlocker()) row.child(this.button("epoch-new", p.runBusy === "preview" ? "Reading…" : "New epoch…", t, () => p.askEpoch()));
+      if (!why) row.child(this.button("run", "Run…", t, () => this.askRun(), true));
+    }
+    return bar.child(row);
   }
 
-  /** The graph tab: run or stop above, the drawing, and under it what can be answered. */
+  renderSteps(graph, t) {
+    const p = this.panel;
+    const nodes = p.nodes[graph.id] ?? [];
+    if (!nodes.length) return [];
+    const held = Object.fromEntries((p.counts[graph.id]?.items ?? []).filter((i) => i.held_why).map((i) => [i.id, i.held_why]));
+    const rows = nodes.slice(0, STEPS_LISTED).map((n) => {
+      const look = stepLookOf(n, held[n.id]);
+      const open = p.wantsStep === n.id;
+      const head = h_flex().id(`row-${n.id}`).w_full().flex_none().h(30).px(10).gap(8).items_center().cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.act(cx, () => p.showStep(open ? "" : n.id)))
+        .child(div().w(14).flex_none().text_color(t[look.color]).child(look.mark))
+        .child(div().flex_1().min_w(0).truncate().child(String(n.title || n.key || n.id)))
+        .child(div().flex_none().text_color(t.dim).child(look.label));
+      if (!open) return head;
+      return v_flex().w_full().flex_none().rounded(14).border(1).border_color(t.input)
+        .child(head)
+        .child(v_flex().w_full().gap(10).px(12).pb(12)
+          .child(h_flex().gap(8).items_center().child(pill(look.label, t[look.color]))
+            .child(div().text_color(t.dim).child(`${n.key ?? n.id} · ${n.type ?? "task"}`)))
+          .children(stepSections(t, p.step?.id === n.id ? p.step : null)));
+    });
+    if (nodes.length > STEPS_LISTED) rows.push(this.note(`and ${nodes.length - STEPS_LISTED} more: Open draws them all.`, t.dim));
+    return [this.label(`Steps · ${nodes.length}`, t), v_flex().w_full().flex_none().gap(2).children(rows)];
+  }
+
+  label(text, t) {
+    return div().w_full().flex_none().text_size(10).font_semibold().text_color(t.dim).child(text.toUpperCase());
+  }
+
+  /** The right column: the chosen plan, what needs you, its steps, and Run at the bottom. */
+  renderSelected(t) {
+    const p = this.panel;
+    const graph = p.graphs.find((g) => g.id === p.selected);
+    if (!graph) return v_flex().size_full().p(16).child(this.note(p.graphs.length ? "Choose a plan." : "", t.dim));
+    const c = p.counts[graph.id];
+    const counts = stepCounts(p.nodes[graph.id], c?.items);
+    const total = counts.reduce((n, s) => n + s.n, 0);
+    const done = counts.find((s) => s.label === "done")?.n ?? 0;
+    const head = v_flex().w_full().flex_none().gap(8).px(16).py(12).border_b(1).border_color(t.border)
+      .child(h_flex().w_full().flex_wrap().gap(8).items_center()
+        .child(v_flex().flex_1().min_w(160)
+          .when(Boolean(graph.folder), (el) => el.child(div().w_full().truncate().text_color(t.dim).child(graph.folder)))
+          .child(div().w_full().truncate().text_size(18).font_semibold().child(graphLabel(graph, p.graphs))))
+        .child(this.button("open", "Open", t, () => this.open(), true))
+        .child(this.button("terminal", "Terminal view", t, () => this.terminal())));
+    if (total) {
+      head.child(div().w_full().h(5).rounded(3).bg(t.border).overflow_hidden()
+        .child(div().h_full().rounded(3).bg(t.ansi6).w(Math.max(0, Math.round((this.width - (this.width < NARROW ? 0 : LIST) - 32) * done / total)))))
+        .child(h_flex().w_full().flex_wrap().gap(12).children(counts.map((s) => h_flex().flex_none().gap(4)
+          .child(div().text_color(t[s.color]).child(s.mark))
+          .child(div().text_color(t.muted).child(`${s.n} ${s.label}`)))));
+    }
+    const body = v_flex().id("plan-body").w_full().flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(10);
+    if (this.openError) body.child(this.note(this.openError, t.blocked));
+    if (p.message) body.child(this.note(p.message, t.ansi6));
+    if (c?.error) body.child(this.note(c.error, t.blocked));
+    if (c?.items) {
+      body.child(this.label(c.items.length ? `Needs you · ${c.items.length}` : "Nothing needs you", t));
+      body.children(c.items.map((item) => this.renderItem(item, t)));
+    }
+    body.children(this.renderSteps(graph, t));
+    return v_flex().size_full().min_h(0).child(head).child(body).child(this.renderRunBar(t));
+  }
+
+  /** The graph tab: the drawing with Run in its header, and under it what can be answered. */
   renderGraphTab(t) {
     const p = this.panel;
     const read = p.snapshot();
@@ -749,22 +926,20 @@ export default class GraphWatch extends View {
     const listed = { needs_you: items, nodes: read?.data.nodes };
     const mine = node ? itemsFor(listed, node) : [];
     const loose = looseItems(listed, itemsFor);
-    const notes = [...this.renderLite(t)];
-    if (p.tools && !p.tools.graphwatch) notes.push(this.note("graphwatch was not found on PATH, in ~/.local/bin, ~/go/bin, /usr/local/bin or /opt/homebrew/bin.", t.blocked));
-    if (p.graphsError) notes.push(this.note(p.graphsError, t.blocked));
+    const notes = this.renderStatus(t);
     if (read && (p.graphsError || !p.loaded)) notes.push(this.note("The drawing is the last one read.", t.muted));
     if (p.message) notes.push(this.note(p.message, t.ansi6));
     const cards = [...mine, ...loose].map((item) => this.renderItem(item, t));
     const root = v_flex().id("graph-tab").size_full().bg(t.surface).text_color(t.foreground).text_size(12);
-    // Lite's line is only worth its room when something is wrong.
-    const quiet = p.lite?.running && !p.graphsError && !p.message && p.tools?.graphwatch;
-    if (!quiet && notes.length) root.child(v_flex().id("graph-notes").w_full().flex_none().p(10).gap(6).children(notes));
-    const bar = this.renderTabRun(t, read);
-    if (bar.length) {
-      root.child(v_flex().id("graph-run").w_full().flex_none().max_h(220).overflow_y_scroll()
-        .px(10).py(8).gap(6).border_b(1).border_color(t.border).children(bar));
-    }
+    if (notes.length) root.child(v_flex().id("graph-notes").w_full().flex_none().p(10).gap(6).children(notes));
     root.child(div().flex_1().min_h(0).w_full().child(this.graph));
+    const ask = this.renderAsk(t);
+    const lines = p.drawing.epoch || read?.data.history ? [] : this.runLines(t);
+    if (ask || lines.length) {
+      root.child(v_flex().id("graph-run").w_full().flex_none().max_h(380).overflow_y_scroll()
+        .p(10).gap(8).border_t(1).border_color(t.border)
+        .child(v_flex().w_full().max_w(700).flex_none().gap(8).children(lines).children(ask ? [ask] : [])));
+    }
     if (cards.length) {
       root.child(v_flex().id("graph-answers").w_full().flex_none().max_h(300).overflow_y_scroll()
         .p(10).gap(8).border_t(1).border_color(t.border)
@@ -779,20 +954,39 @@ export default class GraphWatch extends View {
     const p = this.panel;
     const all = totals(p.graphs, p.counts);
     const badge = !p.loaded ? "" : `${all.needs} need${all.needs === 1 ? "s" : ""} you${all.read < all.of ? ` · read ${all.read} of ${all.of} graphs` : ""}`;
-    const body = v_flex().id("graphwatch").track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, cx)).size_full().overflow_y_scroll().p(12).gap(8).bg(t.surface).text_color(t.foreground).text_size(12)
-      .child(h_flex().w_full().flex_none().items_center().gap(8)
-        .child(div().flex_1().text_size(15).font_semibold().child("Graph Watch"))
-        .child(div().flex_none().text_color(all.needs > 0 ? t.blocked : t.dim).child(badge))
-        .when(Boolean(props()?.overlay), (el) => el.child(this.button("close", "Close (Esc)", t, () => closeOverlay(props().overlay)))))
-      .children(this.renderEndpoints(t))
-      .children(this.renderLite(t));
-    if (p.tools && !p.tools.graphwatch) {
-      body.child(this.note("graphwatch was not found on PATH, in ~/.local/bin, ~/go/bin, /usr/local/bin or /opt/homebrew/bin.", t.blocked));
-      body.child(this.note("Install it with `go install github.com/instruxi-io/graphwatch@latest`, or take a binary from github.com/instruxi-io/graphwatch/releases. This panel finds it on its next look.", t.muted));
+    const narrow = this.width < NARROW;
+    const right = this.planning() ? this.renderNewPlan(t) : this.renderSelected(t);
+    const header = h_flex().w_full().flex_none().items_center().gap(10).px(12).py(10).border_b(1).border_color(t.border);
+    if (narrow && this.detail) {
+      header.child(this.button("back", "← Plans", t, () => {
+        this.detail = false;
+        this.newPlan = false;
+        this.redraw = true;
+      }, false, { small: true }));
     }
-    if (p.graphsError) body.child(this.note(p.graphsError, t.blocked));
-    body.children(this.renderNewPlan(t));
-    if (this.planning()) return body;
-    return body.children(this.renderGraphs(t)).children(this.renderSelected(t));
+    header.child(div().flex_none().text_size(15).font_semibold().child("Graph Watch"))
+      .child(this.endpointButton(t))
+      .child(div().flex_1())
+      .child(div().min_w(0).truncate().text_color(all.needs > 0 ? t.blocked : t.dim).child(badge))
+      .when(Boolean(props()?.overlay), (el) => el.child(this.button("close", "✕", t, () => closeOverlay(props().overlay), false, { small: true })));
+    const root = v_flex().id("graphwatch").track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, cx)).size_full().min_h(0)
+      .bg(t.surface).text_color(t.foreground).text_size(12)
+      .on_size_change((size, cx) => {
+        const width = Math.round(size.width / (settings()?.zoom || 1));
+        if (width !== this.width) {
+          this.width = width;
+          cx.notify();
+        }
+      })
+      .child(header);
+    const notes = [...this.renderEndpoints(t), ...this.renderStatus(t)];
+    if (notes.length) root.child(v_flex().id("notes").w_full().flex_none().max_h(300).overflow_y_scroll().px(12).py(8).gap(6).children(notes));
+    const body = h_flex().flex_1().min_h(0).w_full().items_stretch();
+    if (narrow) body.child(div().flex_1().min_w(0).min_h(0).child(this.detail ? right : this.renderList(t)));
+    else {
+      body.child(div().w(LIST).flex_none().min_h(0).border_r(1).border_color(t.border).child(this.renderList(t)))
+        .child(div().flex_1().min_w(0).min_h(0).child(right));
+    }
+    return root.child(body);
   }
 }
