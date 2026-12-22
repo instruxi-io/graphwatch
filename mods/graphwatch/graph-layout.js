@@ -53,9 +53,36 @@ export const sized = (zoom = 1) =>
   Object.fromEntries(Object.entries(SIZE).map(([k, v]) => [k, Math.round(v * zoom)]));
 export const zoomed = (zoom, by) => Math.round(Math.min(ZOOM.max, Math.max(ZOOM.min, zoom + by)) * 10) / 10;
 
-// Places each node at the layer and order the snapshot gives it, and each edge
-// from the step above to the step below, whichever end the snapshot calls
-// `from`. `width` is the room there is; a layer too wide for it scrolls.
+// Past this many steps the plan is not laid out at all; the view points at the
+// terminal instead.
+export const MAX_STEPS = 3000;
+
+// How far out a plan may be zoomed in a view of this size: far enough for a
+// small plan, but not so far that more steps are in reach than one render (50 ms
+// in the app) can draw. `margin` is how far past the view is drawn.
+export const MAX_DRAWN = 500;
+export const NEAR = 160;
+export function minZoom(snapshot, view, margin = NEAR) {
+  const nodes = snapshot?.nodes ?? [];
+  if (nodes.length <= MAX_DRAWN) return ZOOM.min;
+  const layers = new Map();
+  for (const n of nodes) layers.set(n.layer, (layers.get(n.layer) ?? 0) + 1);
+  let widest = 1;
+  for (const count of layers.values()) widest = Math.max(widest, count);
+  for (let zoom = ZOOM.min; zoom < ZOOM.max; zoom = zoomed(zoom, ZOOM.step)) {
+    const size = sized(zoom);
+    // One more each way, for the boxes cut by an edge of the view.
+    const across = Math.min(widest, Math.ceil((view.w + 2 * margin) / (size.minW + size.gapX)) + 1);
+    const down = Math.min(layers.size, Math.ceil((view.h + 2 * margin) / size.rowH) + 1);
+    if (across * down <= MAX_DRAWN) return zoom;
+  }
+  return ZOOM.max;
+}
+
+// Places each node at the layer and order the snapshot gives it. An edge runs
+// `from` the prerequisite `to` the step that needs it; the line is drawn from
+// the higher of the two to the lower, which in a cycle is the other way round.
+// `width` is the room there is; a layer too wide for it scrolls.
 export function layout(snapshot, width = 0, zoom = 1) {
   const size = sized(zoom);
   const nodes = snapshot?.nodes ?? [];
@@ -68,7 +95,8 @@ export function layout(snapshot, width = 0, zoom = 1) {
   const numbers = [...byLayer.keys()].sort((a, b) => a - b);
   const rows = numbers.map((l) =>
     byLayer.get(l).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.id).localeCompare(String(b.id))));
-  const widest = Math.max(1, ...rows.map((r) => r.length));
+  let widest = 1;
+  for (const r of rows) widest = Math.max(widest, r.length);
   const room = width - 2 * size.pad;
   const w = width
     ? Math.max(size.minW, Math.min(size.maxW, Math.floor((room + size.gapX) / widest) - size.gapX))
@@ -84,22 +112,93 @@ export function layout(snapshot, width = 0, zoom = 1) {
       return box;
     });
   });
-  const edges = [];
+  const edges = [], needs = new Map(), unblocks = new Map();
+  const add = (map, id, node) => (map.get(id) ?? map.set(id, []).get(id)).push(node);
   const seen = new Set();
   for (const e of snapshot?.edges ?? []) {
-    let a = at.get(e.from), b = at.get(e.to);
-    if (!a || !b || a === b) continue;
-    if (a.row > b.row) [a, b] = [b, a];
-    const key = a.node.id + "\u0000" + b.node.id;
+    const from = at.get(e.from), to = at.get(e.to);
+    if (!from || !to || from === to) continue;
+    const key = e.from + "\u0000" + e.to;
     if (seen.has(key)) continue;
     seen.add(key);
+    add(needs, e.to, from.node);
+    add(unblocks, e.from, to.node);
+    const [above, below] = from.row <= to.row ? [from, to] : [to, from];
+    // The second edge of a two-step cycle runs beside the first, not over it.
+    const beside = seen.has(e.to + "\u0000" + e.from) ? Math.round(12 * zoom) : 0;
+    const segs = route(above, below, placed, size, beside, edges.length);
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const [ax, ay, bx, by, cy = by] of segs) {
+      x1 = Math.min(x1, ax, bx); x2 = Math.max(x2, ax, bx);
+      y1 = Math.min(y1, ay, by, cy); y2 = Math.max(y2, ay, by, cy);
+    }
+    const last = segs[segs.length - 1];
     edges.push({
-      above: a.node.id, below: b.node.id, kind: edgeKind(a.node, b.node),
-      x1: a.x + w / 2, y1: a.y + size.h, x2: b.x + w / 2, y2: b.y,
+      from: e.from, to: e.to, above: above.node.id, below: below.node.id,
+      kind: edgeKind(from.node, to.node), segs, box: [x1, y1, x2, y2],
+      x1: segs[0][0], y1: segs[0][1], x2: last[2], y2: last[3],
     });
   }
-  return { rows: placed, at, edges, size, width: canvas, height: rows.length * size.rowH };
+  return { rows: placed, at, edges, needs, unblocks, size, width: canvas, height: rows.length * size.rowH };
 }
+
+// An edge as pieces [x0, y0, x1, y1, bend?], each a curve between two heights
+// or a straight drop. Curves stay in the space between layers; a layer the edge
+// skips is crossed straight down, in the gap between two of its boxes.
+function route(above, below, rows, size, beside, index) {
+  const x1 = above.x + above.w / 2 + beside, x2 = below.x + below.w / 2 + beside;
+  const y1 = above.y + above.h;
+  if (above.row === below.row) {
+    // Two steps of one layer (only in a cycle): an arc under them.
+    return [[x1, y1, x2, y1, y1 + Math.round((size.rowH - size.h) * 0.7)]];
+  }
+  const segs = [];
+  let x = x1, y = y1;
+  for (let r = above.row + 1; r < below.row; r++) {
+    const first = rows[r][0];
+    const step = first.w + size.gapX, start = first.x - size.gapX / 2;
+    const ideal = x1 + (x2 - x1) * ((r - above.row) / (below.row - above.row));
+    const gap = Math.max(0, Math.min(rows[r].length, Math.round((ideal - start) / step)));
+    // Edges sharing a gap are spread a little so they stay apart.
+    const lane = start + gap * step + ((index % 5) - 2) * size.gapX * 0.15;
+    segs.push([x, y, lane, first.y], [lane, first.y, lane, first.y + first.h]);
+    x = lane;
+    y = first.y + first.h;
+  }
+  segs.push([x, y, x2, below.y]);
+  return segs;
+}
+
+// The boxes and edges that touch a rectangle of the canvas.
+export function visible(plan, { x, y, w, h }) {
+  const rows = plan.rows.map((row, i) => {
+    if ((i + 1) * plan.size.rowH < y || i * plan.size.rowH > y + h) return [];
+    const step = row[0].w + plan.size.gapX;
+    const first = Math.max(0, Math.floor((x - row[0].x) / step));
+    const end = Math.max(0, Math.ceil((x + w - row[0].x) / step));
+    return row.slice(first, end);
+  });
+  const edges = plan.edges.filter(({ box }) => box[0] <= x + w && box[2] >= x && box[1] <= y + h && box[3] >= y);
+  return { rows, edges };
+}
+
+// Where to scroll to have a box in the middle across, under one layer of context.
+export const toShow = (box, plan, view) =>
+  within({ x: box.x + box.w / 2 - view.w / 2, y: (box.row - 1) * plan.size.rowH }, plan, view);
+
+// Where to scroll so the middle of the view still shows what it showed.
+export function afterZoom(offset, view, from, to) {
+  const scale = to.size.rowH / from.size.rowH;
+  return within({
+    x: to.width / 2 + (offset.x + view.w / 2 - from.width / 2) * scale - view.w / 2,
+    y: (offset.y + view.h / 2) * scale - view.h / 2,
+  }, to, view);
+}
+
+const within = ({ x, y }, plan, view) => ({
+  x: Math.max(0, Math.min(x, plan.width - view.w)),
+  y: Math.max(0, Math.min(y, plan.height - view.h)),
+});
 
 // What an edge is carrying, as graphwatch colours it (edgeLook in view.go).
 export function edgeKind(above, below) {
@@ -145,13 +244,11 @@ export function itemsFor(snapshot, node) {
 export function detail(snapshot, plan, id) {
   const box = plan.at.get(id);
   if (!box) return null;
-  const ends = (mine, other) =>
-    plan.edges.filter((e) => e[mine] === id).map((e) => plan.at.get(e[other]).node);
   return {
     node: box.node,
     row: box.row,
-    needs: ends("below", "above"),
-    unblocks: ends("above", "below"),
+    needs: plan.needs.get(id) ?? [],
+    unblocks: plan.unblocks.get(id) ?? [],
     items: itemsFor(snapshot, box.node),
   };
 }

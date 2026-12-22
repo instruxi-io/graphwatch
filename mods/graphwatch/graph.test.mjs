@@ -5,14 +5,16 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { small, forty } from "./graph-samples.js";
 
-const scrolled = [];
-globalThis.stubs = { scrolled };
+const scrolled = [], timers = [];
+const at = { x: 0, y: 0 };
+globalThis.stubs = { scrolled, at };
 const element = () => {
-  const el = { children_: [], text: [], handlers: {}, id_: null };
+  const el = { children_: [], text: [], handlers: {}, calls: {}, id_: null };
   const proxy = new Proxy(el, {
     get(target, name) {
       if (name in target) return target[name];
       return (...args) => {
+        target.calls[name] = args;
         if (name === "child" || name === "children") {
           for (const c of args.flat()) typeof c === "string" ? target.text.push(c) : target.children_.push(c);
         } else if (name === "id") target.id_ = args[0];
@@ -34,7 +36,11 @@ const modules = {
   "gpui-base": `export const v_flex = () => globalThis.stubs.element();
     export const h_flex = v_flex;
     export const Scrollbar = { new: () => globalThis.stubs.element() };
-    export const ScrollHandle = { new: () => ({ scroll_to_item: (i) => globalThis.stubs.scrolled.push(i) }) };`,
+    export const ScrollHandle = { new: () => ({
+      scroll_to_item: (i) => globalThis.stubs.scrolled.push(i),
+      offset: () => ({ ...globalThis.stubs.at }),
+      viewport_size: () => ({ width: 0, height: 0 }),
+    }) };`,
   herdr: `export const theme = () => ({ surface: "#181a1f" });
     export const settings = () => ({ zoom: 1 });`,
 };
@@ -46,10 +52,16 @@ registerHooks({
 });
 const { PlanGraph } = await import("./graph.js");
 
-const cx = { notify() {} };
+let notified = 0;
+const cx = { notify() { notified++; }, timer: { every: (_ms, run) => timers.push(run) } };
 const walk = (el, out = []) => (out.push(el), el.children_.forEach((c) => walk(c, out)), out);
 const find = (view, id) => walk(view.render(cx)).find((e) => e.id_ === id);
 const words = (view) => walk(view.render(cx)).flatMap((e) => e.text);
+const open_at_full = (s) => {
+  const view = open(s);
+  size(view);
+  return find(view, "step-plan").calls.left;
+};
 const open = (snapshot) => {
   const view = new PlanGraph();
   view.init({ snapshot }, cx);
@@ -82,6 +94,82 @@ test("a click opens the side area, a second closes it, a refresh keeps it", () =
   assert.equal(view.selected, null);
 });
 
+const size = (view, width = 1240, height = 780) =>
+  find(view, "plan-graph").handlers.on_size_change({ width, height }, cx);
+const steps = (view) => walk(view.render(cx)).filter((e) => e.id_?.startsWith("step-")).map((e) => e.id_.slice(5));
+// The unseen child the view asks the scroll area to show: where it was told to go.
+const marker = (view) => walk(view.render(cx)).find((e) => e.id_ === "graph-scroll").children_.at(-1);
+const many = (count, id = "many") => {
+  const nodes = [], edges = [];
+  for (let i = 0; i < count; i++) {
+    nodes.push({ id: "n" + i, key: "step-" + i, kind: "task", state: i < 8 ? "ready" : "waiting", layer: Math.floor(i / 8), order: i % 8, folded: null });
+    if (i >= 8) edges.push({ from: "n" + (i - 8), to: "n" + i });
+  }
+  return { graph: { id, title: id }, epoch: 1, counts: {}, needs_you: [], nodes, edges };
+};
+
+test("a 1000-step plan draws a screenful, and follows the scrolling", () => {
+  Object.assign(at, { x: 0, y: 0 });
+  timers.length = 0;
+  const view = open(many(1000));
+  size(view);
+  assert.ok(steps(view).length < 150, String(steps(view).length));
+  assert.ok(steps(view).includes("n0") && !steps(view).includes("n800"));
+  timers.at(-1)(cx);
+  notified = 0;
+  at.y = 9200;
+  timers.at(-1)(cx);
+  assert.equal(notified, 1);
+  assert.ok(steps(view).includes("n800"));
+  Object.assign(at, { x: 0, y: 0 });
+});
+
+test("a plan too large to draw says so and points at the terminal", () => {
+  const view = open(many(3001, "huge"));
+  size(view);
+  assert.deepEqual(steps(view), []);
+  assert.ok(words(view).some((w) => w.includes("graphwatch --graph huge")));
+});
+
+test("a selected step that a refresh takes away is let go", () => {
+  const view = open(small());
+  size(view);
+  find(view, "step-signoff").handlers.on_click({}, cx);
+  const s = small();
+  view.update({ snapshot: { ...s, nodes: s.nodes.filter((n) => n.id !== "signoff") } });
+  assert.equal(view.selected, null);
+  // Laid out over the whole width again, not beside a side area that is gone.
+  assert.deepEqual(walk(view.render(cx)).find((e) => e.id_ === "step-plan").calls.left, open_at_full(s));
+});
+
+test("zoom keeps the middle of the view where it was", () => {
+  Object.assign(at, { x: 0, y: 0 });
+  const view = open(many(400));
+  size(view);
+  timers.at(-1)(cx);
+  at.y = 2000;
+  find(view, "zoom-out").handlers.on_click({}, cx);
+  const height = 780 - 80, rows = 50;
+  const want = (2000 + height / 2) * ((rows * 83) / (rows * 92)) - height / 2;
+  assert.ok(Math.abs(marker(view).calls.top[0] - want) < 2, `${marker(view).calls.top[0]} ${want}`);
+  Object.assign(at, { x: 0, y: 0 });
+});
+
+// The app copies everything reachable from a nested view's properties before an
+// update, and refuses the update past 10,000 objects.
+const reachable = (value, seen = new Set()) => {
+  if (!value || (typeof value !== "object" && typeof value !== "function") || seen.has(value)) return seen;
+  seen.add(value);
+  for (const d of Object.values(Object.getOwnPropertyDescriptors(value))) reachable(d.value, seen);
+  return seen;
+};
+
+test("a large plan is not held where the app would count it", () => {
+  const view = open(many(1000));
+  size(view);
+  assert.ok(reachable(view).size < 100, String(reachable(view).size));
+});
+
 test("the zoom buttons resize the steps and stop at the ends", () => {
   const view = open(small());
   find(view, "zoom-in").handlers.on_click({}, cx);
@@ -105,6 +193,7 @@ test("it scrolls to the work once it has a width, and again only for another epo
   assert.equal(scrolled.length, 1);
   view.update({ snapshot: forty() });
   assert.equal(scrolled.length, 1);
+  assert.ok(marker(view).calls.top[0] >= 0);
   view.update({ snapshot: { ...forty(), epoch: 3 } });
   assert.equal(scrolled.length, 2);
 });

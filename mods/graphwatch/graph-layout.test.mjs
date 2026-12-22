@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  SIZE, sized, zoomed, stateLook, layout, detail, focusRow, headerCounts, nodeName, needsWord, edgeKind, onTheme, isLight,
+  SIZE, sized, zoomed, stateLook, layout, detail, focusRow, headerCounts, nodeName, needsWord, edgeKind, onTheme, isLight, visible, minZoom,
 } from "./graph-layout.js";
 import { small, forty } from "./graph-samples.js";
 
@@ -36,10 +36,88 @@ test("each node sits at its snapshot layer and order, prerequisites above", () =
   }
 });
 
-test("an edge is drawn the same whichever end is from", () => {
-  const s = small();
-  const flipped = { ...s, edges: s.edges.map((e) => ({ from: e.to, to: e.from })) };
-  assert.deepEqual(layout(flipped, 900).edges, layout(s, 900).edges);
+const bare = (id, layer, order = 0, state = "waiting") => ({ id, key: id, kind: "task", state, layer, order, folded: null });
+const ids = (nodes) => nodes.map((n) => n.id).sort();
+
+test("needs and unblocks come from from→to, whichever way the line is drawn", () => {
+  // A three-step cycle as a graph-mode plan lays it out: c, b, a downwards.
+  const s = {
+    nodes: [bare("c", 0), bare("b", 1), bare("a", 2)],
+    edges: [{ from: "b", to: "a" }, { from: "c", to: "b" }, { from: "a", to: "c" }],
+  };
+  const plan = layout(s, 900);
+  for (const [id, needs, unblocks] of [["a", "b", "c"], ["b", "c", "a"], ["c", "a", "b"]]) {
+    const d = detail(s, plan, id);
+    assert.deepEqual([ids(d.needs), ids(d.unblocks)], [[needs], [unblocks]], id);
+  }
+  for (const e of plan.edges) assert.ok(e.y1 < e.y2, "drawn downwards");
+});
+
+test("both edges of a two-step cycle are kept and drawn apart", () => {
+  const s = { nodes: [bare("a", 0), bare("b", 1)], edges: [{ from: "a", to: "b" }, { from: "b", to: "a" }] };
+  const plan = layout(s, 900);
+  assert.equal(plan.edges.length, 2);
+  assert.notEqual(plan.edges[0].x1, plan.edges[1].x1);
+  const d = detail(s, plan, "a");
+  assert.deepEqual([ids(d.needs), ids(d.unblocks)], [["b"], ["b"]]);
+});
+
+// Every point of every drawn edge, against every box that is not one of its ends.
+function crossings(plan) {
+  const hits = [];
+  for (const e of plan.edges) {
+    for (const [x0, y0, x1, y1, cy = (y0 + y1) / 2] of e.segs ?? [[e.x1, e.y1, e.x2, e.y2]]) {
+      for (let t = 0; t <= 1; t += 0.01) {
+        const u = 1 - t;
+        const x = x0 * (u * u * u + 3 * u * u * t) + x1 * (3 * u * t * t + t * t * t);
+        const y = u * u * u * y0 + 3 * u * u * t * cy + 3 * u * t * t * cy + t * t * t * y1;
+        for (const [id, b] of plan.at) {
+          if (id !== e.above && id !== e.below && x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) {
+            hits.push(`${e.above}>${e.below} behind ${id}`);
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(hits)];
+}
+
+test("an edge that skips a layer goes round the boxes", () => {
+  const chain = { nodes: [bare("a", 0), bare("m", 1), bare("z", 2)],
+    edges: [{ from: "a", to: "m" }, { from: "m", to: "z" }, { from: "a", to: "z" }] };
+  for (const [s, width] of [[chain, 900], [small(), 1000], [forty(), 1000], [forty(), 500]]) {
+    for (const zoom of [1, 0.5]) assert.deepEqual(crossings(layout(s, width, zoom)), []);
+  }
+});
+
+test("a large plan cannot be zoomed out past what one render can draw", () => {
+  const grid = (count, wide) => ({ nodes: Array.from({ length: count }, (_, i) => bare("n" + i, Math.floor(i / wide), i % wide)) });
+  assert.equal(minZoom(grid(40, 7), { w: 3000, h: 2000 }), 0.5);
+  assert.equal(minZoom(grid(1000, 8), { w: 1238, h: 714 }), 0.5);
+  for (const view of [{ w: 1238, h: 714 }, { w: 2500, h: 1300 }]) {
+    const zoom = minZoom(grid(3000, 60), view);
+    const plan = layout(grid(3000, 60), view.w, zoom);
+    const near = visible(plan, { x: 600, y: 600, w: view.w + 320, h: view.h + 320 });
+    assert.ok(near.rows.flat().length <= 500, `${zoom}: ${near.rows.flat().length}`);
+  }
+  assert.ok(minZoom(grid(3000, 60), { w: 2500, h: 1300 }) > 0.5);
+});
+
+test("only what is near the view is drawn", () => {
+  const nodes = [], edges = [];
+  for (let i = 0; i < 1000; i++) {
+    nodes.push(bare("n" + i, Math.floor(i / 8), i % 8));
+    if (i >= 8) edges.push({ from: "n" + (i - 8), to: "n" + i });
+  }
+  const plan = layout({ nodes, edges }, 1238);
+  const near = visible(plan, { x: 0, y: 4000, w: 1238, h: 714 });
+  const drawn = near.rows.flat();
+  assert.ok(drawn.length > 0 && drawn.length <= 120, String(drawn.length));
+  assert.ok(near.edges.length > 0 && near.edges.length <= 130);
+  // Everything inside the view is there.
+  for (const [id, b] of plan.at) {
+    if (b.y + b.h > 4000 && b.y < 4714) assert.ok(drawn.includes(b), id);
+  }
 });
 
 test("a wide layer shrinks its boxes, then scrolls", () => {
