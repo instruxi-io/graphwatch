@@ -169,13 +169,13 @@ fill the tab.
 
 ### Motion
 
-A new plan, view or folding fades in (Mycelium grows from the middle, Waterfall
-bars grow, Activity lines slide in). A running step glows and breathes, light
-runs along the edges into it (past 40 steps only the mark and the light move,
-to spare the processor), and a step that changes state is ringed for a
-moment. Dialogs fade in. A plan with nothing running is still. If the desktop
-has animations turned off (GNOME) or Reduce motion on (macOS), nothing moves;
-the setting is read when the tab opens.
+A running step glows, its mark turns and light runs along the edges into it.
+Past 40 steps Layers and Mycelium keep only a still glow, to spare the
+processor. A step that changes state is ringed for a moment, Activity lines
+slide in and dialogs rise into place. Nothing starts out hidden, so a window in
+the background never shows a blank drawing. A plan with nothing running is
+still. If the desktop has animations turned off (GNOME) or Reduce motion on
+(macOS), nothing moves; the setting is read when the tab opens.
 
 A plan with a running step redraws the window while it is on screen.
 

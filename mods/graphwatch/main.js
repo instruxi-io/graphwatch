@@ -836,11 +836,12 @@ export default class GraphWatch extends View {
         cx.stop_propagation();
         this.act(cx, () => this.cancelAsk());
       })
-      .child(div().id(`dim-${this.askGen}`).absolute().inset_0().bg(t.background)
-        .opacity(this.askFrom ? 0 : 0.75).transition("opacity", 180))
+      // Never faded in from nothing: a background window may not advance it, and
+      // the dialog would block the view unseen.
+      .child(div().absolute().inset_0().bg(t.background).opacity(0.75))
       .child(v_flex().id(`lift-${this.askGen}`).absolute().left(0).top(this.askFrom ? 14 : 0).w_full().h_full()
-        .items_center().justify_center().p(16).opacity(this.askFrom ? 0 : 1)
-        .transition("opacity", 200).transition("top", { duration: 200, easing: "ease-out" })
+        .items_center().justify_center().p(16)
+        .transition("top", { duration: 200, easing: "ease-out" })
         .child(v_flex().id("modal").w_full().max_w(480).max_h_full().overflow_y_scroll()
           .rounded(16).border(1).border_color(t.accent).bg(t.raised).child(body)));
   }
