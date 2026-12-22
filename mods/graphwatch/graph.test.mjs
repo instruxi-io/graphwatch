@@ -258,19 +258,14 @@ test("motion arrives on a new view, and none of it when the desktop asks for les
   assert.ok(walk(view.render(cx)).some((e) => e.id_ === "flash-1-schema"));
   for (const t of later.splice(0)) t.run(cx);
   assert.ok(!walk(view.render(cx)).some((e) => e.id_?.startsWith("flash-")));
-  // The running step glows, and light runs into it.
+  // The running step glows, and nothing repeats: each tick would redraw the window.
   const running = () => walk(view.render(cx));
-  assert.ok(running().some((e) => e.calls.frames) && running().some((e) => e.calls.loop));
-  // A big plan only glows in Layers and Mycelium; Branch keeps its dots and marks.
-  const big = open({ ...many(200), nodes: many(200).nodes.map((n, i) => (i ? n : { ...n, state: "running" })) });
-  size(big);
-  const moves = () => walk(big.render(cx)).some((e) => e.calls.frames || e.calls.loop);
-  for (const [id, moving] of [["layers", false], ["mycelium", false], ["branch", true]]) {
-    pick(big, id);
-    assert.equal(moves(), moving, id);
+  for (const id of ["layers", "branch", "mycelium"]) {
+    pick(view, id);
+    assert.ok(running().some((e) => e.id_?.startsWith("halo-")), id);
+    assert.ok(!running().some((e) => e.calls.frames || e.calls.loop), id);
   }
   view.update({ snapshot: s, still: true });
-  assert.ok(!running().some((e) => e.calls.frames || e.calls.loop));
   later.length = 0;
   view.update({ snapshot: { ...s, epoch: 2 }, still: true });
   assert.equal(stage().calls.opacity, undefined);
