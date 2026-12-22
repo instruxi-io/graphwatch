@@ -1,0 +1,204 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Panel } from "../graphwatch/panel.js";
+import { LOCATE, PROCESS, parseLocate, probeLite, startLite } from "../graphwatch/lite.js";
+
+const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+
+/** A machine with Lite running on 7717 and two graphs, one of which waits on a person. */
+function machine(over = {}) {
+  const calls = [];
+  const world = {
+    run: { pid: 10, port: 7717 },
+    proc: "holds",
+    health: { status: "ok" },
+    tools: { graphwatch: "/bin/graphwatch", gwlite: "/bin/gwlite" },
+    items: { g2: [{ type: "gate", id: "n1", node: "ship", options: ["ship"] }] },
+    answer: ok('ship decided "ship"'),
+    hc: [],
+    saved: [],
+    ...over,
+  };
+  const host = {
+    exec: async (cmd, args) => {
+      if (cmd === "sh" && args[1] === LOCATE) {
+        return ok(`userHome=/h\nliteHome=/h/lite\ngraphwatch=${world.tools.graphwatch}\ngwlite=${world.tools.gwlite}\n`);
+      }
+      if (cmd === "sh") return ok(`${world.proc}\n`);
+      calls.push(args);
+      if (args[0] === "graphs") return world.graphs ?? ok('[{"id":"g1","name":"A"},{"id":"g2","name":"B"}]');
+      if (args[0] === "inbox") return ok(JSON.stringify(world.items[args[1]] ?? []));
+      if (args[0] === "nodes") return ok('[{"id":"n1","status":"done"}]');
+      return world.answer;
+    },
+    hc: async (args) => {
+      world.hc.push(args);
+      if (args[0] === "run") {
+        world.run = { pid: 11, port: 7717 };
+        world.proc = "holds";
+        return ok('{"address":"t9"}');
+      }
+      return ok('{"state":"running"}');
+    },
+    readTextFile: async () => (world.run ? JSON.stringify(world.run) : null),
+    health: async () => (world.run ? world.health : null),
+    sleep: async () => {},
+    now: () => calls.length,
+    saved: () => world.saved,
+    save: (list) => (world.saved = list),
+  };
+  return { world, host, calls, panel: new Panel(host) };
+}
+
+test("a pass reads the graphs, what waits, and the steps of the graph that waits", async () => {
+  const { panel, calls } = machine();
+  await panel.tick();
+  assert.equal(panel.selected, "g2");
+  assert.equal(panel.counts.g2.items.length, 1);
+  assert.deepEqual(calls.map((a) => a[0]), ["graphs", "inbox", "inbox", "nodes"]);
+  assert.ok(calls.every((a) => a.includes("--api-key-file") && a.includes("/h/lite/token")));
+});
+
+test("nothing is sent until the confirm, then exactly what was asked", async () => {
+  const { panel, calls } = machine();
+  await panel.tick();
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  assert.ok(!calls.some((a) => a[0] === "decide"));
+  await panel.answer();
+  assert.deepEqual(calls.find((a) => a[0] === "decide").slice(0, 4), ["decide", "g2", "n1", "ship"]);
+  assert.equal(panel.confirm, null);
+  assert.match(panel.message, /decided/);
+});
+
+test("a refused answer shows graphwatch's own sentence", async () => {
+  const { panel } = machine({ answer: { code: 1, stdout: "", stderr: "graphwatch: you are not an arbitrator on this graph\n" } });
+  await panel.tick();
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  await panel.answer();
+  assert.equal(panel.errors.n1, "you are not an arbitrator on this graph");
+});
+
+test("a question that is gone, or another endpoint, takes the pending confirm with it", async () => {
+  const { panel, world, calls } = machine();
+  await panel.tick();
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  world.items.g2 = [];
+  await panel.tick();
+  assert.equal(panel.confirm, null);
+
+  world.items.g2 = [{ type: "gate", id: "n1", node: "ship", options: ["ship"] }];
+  await panel.tick();
+  panel.ask(panel.counts.g2.items[0], "ship", {});
+  await panel.setEndpoint("hosted");
+  await panel.answer();
+  assert.ok(!calls.some((a) => a[0] === "decide"));
+});
+
+test("saving and removing an endpoint", async () => {
+  const { panel, world } = machine();
+  assert.match(panel.addEndpoint({ name: "x", base: "nope" }), /base URL/);
+  assert.equal(panel.addEndpoint({ name: "gw", base: "https://gw.example.com" }), "");
+  assert.equal(panel.endpoint().name, "gw");
+  await panel.removeEndpoint(world.saved[0].id);
+  assert.equal(panel.endpoint().id, "lite");
+  assert.deepEqual(world.saved, []);
+});
+
+test("with no graphwatch or a stopped Lite, no graphwatch command runs", async () => {
+  for (const over of [{ tools: { graphwatch: "", gwlite: "" } }, { run: null }]) {
+    const { panel, calls } = machine(over);
+    await panel.tick();
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("Lite is running only when run.json's own process answers its port", async () => {
+  const running = async (over) => (await probeLite(machine(over).host, "/h/lite")).running;
+  assert.equal(await running({}), true);
+  assert.equal(await running({ proc: "unknown" }), true);
+  assert.equal(await running({ proc: "dead" }), false);
+  assert.equal(await running({ proc: "other" }), false);
+  assert.equal(await running({ health: null }), false);
+  assert.equal(await running({ run: null }), false);
+  assert.equal(await running({ run: { pid: 1, port: 7717, instance: "a" }, health: { status: "ok", instance: "b" }, proc: "holds" }), false);
+});
+
+test("Start Lite starts one core with --home, and a running one is used as it is", async () => {
+  const off = machine({ run: null });
+  await off.panel.tick();
+  await Promise.all([off.panel.startLite(), off.panel.startLite()]);
+  const runs = off.world.hc.filter((a) => a[0] === "run");
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].slice(-4), ["/bin/gwlite", "serve", "--home", "/h/lite"]);
+  assert.equal(off.panel.lite.running, true);
+
+  const on = machine();
+  await startLite(on.host, { gwlite: "/bin/gwlite", liteHome: "/h/lite" });
+  assert.deepEqual(on.world.hc, []);
+});
+
+test("a core that does not come up is reported with what it printed", async () => {
+  const { host } = machine({ run: null });
+  host.hc = async (args) => (args[0] === "get" ? ok('{"state":"finished"}') : ok(args[0] === "read" ? "port in use\n" : ""));
+  await assert.rejects(startLite(host, { gwlite: "/bin/gwlite", liteHome: "/h/lite" }), /did not come up[\s\S]*port in use/);
+});
+
+test("a taken name is freed only when its program is over", async () => {
+  for (const [state, expected] of [["finished", ["run", "get", "rm", "run"]], ["running", ["run", "get"]]]) {
+    const { host, world } = machine({ run: null });
+    const hc = host.hc;
+    let taken = true;
+    host.hc = async (args) => {
+      if (args[0] === "get") {
+        world.hc.push(args);
+        if (state === "running") {
+          world.run = { pid: 11, port: 7717 };
+          world.proc = "holds";
+        }
+        return ok(JSON.stringify({ state }));
+      }
+      if (args[0] === "run" && taken) {
+        taken = false;
+        world.hc.push(args);
+        return { code: 1, stdout: '{"error":{"kind":"name_taken"}}', stderr: "" };
+      }
+      return hc(args);
+    };
+    await startLite(host, { gwlite: "/bin/gwlite", liteHome: "/h/lite" });
+    assert.deepEqual(world.hc.map((a) => a[0]), expected, state);
+  }
+});
+
+// The two shell probes run for real.
+
+test("programs are found off PATH, and on it", () => {
+  const home = mkdtempSync(join(tmpdir(), "gw-home-"));
+  for (const [dir, name] of [["go/bin", "graphwatch"], [".local/lib/graphwatch-lite", "gwlite"]]) {
+    mkdirSync(join(home, dir), { recursive: true });
+    writeFileSync(join(home, dir, name), "#!/bin/sh\n");
+    chmodSync(join(home, dir, name), 0o755);
+  }
+  const run = (env) => parseLocate(execFileSync("sh", ["-c", LOCATE], { env: { PATH: "/usr/bin:/bin", HOME: home, ...env } }).toString());
+  const found = run();
+  assert.equal(found.graphwatch, join(home, "go/bin/graphwatch"));
+  assert.equal(found.gwlite, join(home, ".local/lib/graphwatch-lite/gwlite"));
+  if (process.platform === "linux") assert.equal(found.liteHome, join(home, ".config/graphwatch-lite"));
+  assert.equal(run({ GWLITE_HOME: "/elsewhere" }).liteHome, "/elsewhere");
+});
+
+test("the process probe tells a holder of the port from another program", { skip: process.platform !== "linux" }, async () => {
+  const child = spawn(process.execPath, ["-e", "const s=require('net').createServer().listen(0,'127.0.0.1',()=>console.log(s.address().port))"]);
+  try {
+    const port = await new Promise((done) => child.stdout.once("data", (d) => done(Number(d))));
+    const probe = (pid, p) => execFileSync("sh", ["-c", PROCESS, "sh", String(pid), String(p)]).toString().trim();
+    assert.equal(probe(child.pid, port), "holds");
+    assert.equal(probe(child.pid, port === 1 ? 2 : 1), "other");
+    assert.equal(probe(999999999, port), "dead");
+  } finally {
+    child.kill();
+  }
+});
