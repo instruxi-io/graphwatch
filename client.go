@@ -268,6 +268,7 @@ type apiNode struct {
 	ID        string        `json:"id"`
 	Key       string        `json:"key"`
 	Type      string        `json:"type"`
+	Title     string        `json:"title"`
 	Status    string        `json:"status"`
 	WorkState string        `json:"work_state"`
 	Data      nodeLeaseData `json:"data"`

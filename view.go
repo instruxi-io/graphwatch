@@ -132,6 +132,39 @@ func (v *view) completed() (time.Time, bool) {
 	return v.finale, !v.finale.IsZero()
 }
 
+// use takes from the graph what the layered view draws it by.
+func (v *view) use(g apiGraph, condenseAt int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.title = g.Slug
+	if g.DependencyEdgeType != "" {
+		v.edgeT = g.DependencyEdgeType
+	}
+	v.condenseAt = condenseAt
+}
+
+// arrange is the layered view's rows, top to bottom, each left to right. They
+// are worked out once per shape of the shown graph. The caller holds v.mu.
+func (v *view) arrange(depth map[string]int) [][]string {
+	if v.rows == nil || v.rowsTopo != v.shownTopo {
+		v.rows, v.rowsTopo = order(v.shown, depth, v.prevX), v.shownTopo
+	}
+	return v.rows
+}
+
+// classCounts is how many steps are in each state, counted over the real
+// nodes (a condensed group is many done nodes), and whether any ready or
+// waiting among them was worked out here. The caller holds v.mu.
+func (v *view) classCounts() (counts map[string]int, derived bool) {
+	counts = map[string]int{}
+	for _, g := range v.nodes {
+		st := v.state(g)
+		counts[st.Class]++
+		derived = derived || st.Derived
+	}
+	return counts, derived
+}
+
 // apply replaces the graph with a fresh read, turning every status change
 // since the last one into heat and particles.
 func (v *view) apply(ns []apiNode, es []apiEdge) {
@@ -458,10 +491,7 @@ func (v *view) frame(w, h int, dt float64) string {
 		}
 		pl = placement{x: v.myc.x, y: v.myc.y, slot: v.myc.slot}
 	} else {
-		if v.rows == nil || v.rowsTopo != v.shownTopo {
-			v.rows, v.rowsTopo = order(v.shown, depth, v.prevX), v.shownTopo
-		}
-		rows := v.rows
+		rows := v.arrange(depth)
 		focus := 0
 		for d, row := range rows {
 			busy := false
@@ -655,7 +685,6 @@ func (v *view) frame(w, h int, dt float64) string {
 			c.dot(int(cx+r*math.Cos(th)+0.5), int(cy+r*0.9*math.Sin(th)+0.5), col, vn.heat*0.9)
 		}
 	}
-	counts := map[string]int{}
 	// A step a person acts on is labelled after the rest, so a neighbour's dot
 	// or name never covers its word (decide, held, over cap).
 	var urgent []func()
@@ -688,13 +717,7 @@ func (v *view) frame(w, h int, dt float64) string {
 	for _, draw := range urgent {
 		draw()
 	}
-	// Counted over the real nodes: a condensed group is many done nodes.
-	derived := false
-	for _, g := range v.nodes {
-		st := v.state(g)
-		counts[st.Class]++
-		derived = derived || st.Derived
-	}
+	counts, derived := v.classCounts()
 
 	if v.clipped {
 		c.clearRows(0, 3)

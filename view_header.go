@@ -177,6 +177,29 @@ func (o *overlays) link(status string) {
 	})
 }
 
+// lastEpoch is the highest epoch number listed; 0 for none.
+func lastEpoch(es []apiEpoch) int {
+	hi := 0
+	for _, e := range es {
+		hi = max(hi, e.Epoch)
+	}
+	return hi
+}
+
+// currentEpoch is the last epoch listed as current, else the highest one.
+func currentEpoch(es []apiEpoch) int {
+	cur := 0
+	for _, e := range es {
+		if e.Current {
+			cur = e.Epoch
+		}
+	}
+	if cur == 0 {
+		return lastEpoch(es)
+	}
+	return cur
+}
+
 // completedEpochs counts the epochs that ran to the end. An epoch also ends
 // when someone resets the graph by hand, and that is not a completion, so an
 // ended epoch counts only when every one of its nodes was done or the loop
@@ -230,16 +253,7 @@ func (o *overlays) refresh(ctx context.Context, c *client, graphID string) {
 		looping, scheduled = true, g.Loop.MaxEpochs
 	}
 	if es, err := c.epochs(ctx, graphID); err == nil && len(es) > 0 {
-		hi, cur := 0, 0
-		for _, e := range es {
-			hi = max(hi, e.Epoch)
-			if e.Current {
-				cur = e.Epoch
-			}
-		}
-		if cur == 0 {
-			cur = hi
-		}
+		hi, cur := lastEpoch(es), currentEpoch(es)
 		epoch, epochs = &cur, &hi
 		if gerr == nil {
 			n := completedEpochs(es, g)

@@ -7,8 +7,9 @@ import (
 )
 
 // Condensing: a big plan is mostly finished work, and drawn node by node that
-// work buries the part still moving. Finished nodes (done or cancelled) joined
-// by dependency edges to other finished nodes form a group; a group of at
+// work buries the part still moving. Settled nodes (done or cancelled, with
+// everything they require, however far back, done or cancelled too) joined
+// by dependency edges to other settled nodes form a group; a group of at
 // least condenseAt is drawn as one node carrying its members' outside edges.
 // Enter on a group opens it, x folds it back, X folds every open group, c turns
 // condensing off and on.
@@ -36,7 +37,41 @@ type condensed struct {
 	comp    map[string][]string
 }
 
-// components returns every finished component of at least min nodes, keyed by
+// settled is the finished nodes with no unfinished node anywhere behind them.
+// Only these fold: nothing outside them leads into them, so a group can never
+// be both before and after an open step, which would draw a plan without a
+// cycle as one with a cycle.
+func settled(nodes map[string]*gnode) map[string]bool {
+	after := map[string][]string{}
+	var open []string
+	for id, g := range nodes {
+		for _, p := range g.prereqs {
+			after[p] = append(after[p], id)
+		}
+		if !finished(g.status) {
+			open = append(open, id)
+		}
+	}
+	behind := map[string]bool{} // unfinished, or downstream of an unfinished node
+	for len(open) > 0 {
+		id := open[len(open)-1]
+		open = open[:len(open)-1]
+		if behind[id] || nodes[id] == nil {
+			continue
+		}
+		behind[id] = true
+		open = append(open, after[id]...)
+	}
+	out := map[string]bool{}
+	for id := range nodes {
+		if !behind[id] {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// components returns every settled component of at least min nodes, keyed by
 // each member, members sorted. least < 2 returns none: a group of one is a node.
 func components(nodes map[string]*gnode, least int) map[string][]string {
 	out := map[string][]string{}
@@ -52,17 +87,13 @@ func components(nodes map[string]*gnode, least int) map[string][]string {
 		}
 		return x
 	}
-	for id, g := range nodes {
-		if finished(g.status) {
-			parent[id] = id
-		}
+	fold := settled(nodes)
+	for id := range fold {
+		parent[id] = id
 	}
-	for id, g := range nodes {
-		if !finished(g.status) {
-			continue
-		}
-		for _, p := range g.prereqs {
-			if q, ok := nodes[p]; ok && finished(q.status) {
+	for id := range fold {
+		for _, p := range nodes[id].prereqs {
+			if fold[p] {
 				if a, b := find(id), find(p); a != b {
 					parent[a] = b
 				}
@@ -121,7 +152,7 @@ func groupLabel(nodes map[string]*gnode, members []string) string {
 	return fmt.Sprintf("×%d %s", len(members), name)
 }
 
-// condense returns the drawn graph: each finished component of at least least
+// condense returns the drawn graph: each settled component of at least least
 // nodes that open does not name becomes one group node.
 func condense(nodes map[string]*gnode, least int, open map[string]bool) condensed {
 	cd := condensed{nodes: map[string]*gnode{}, groupOf: map[string]string{}, comp: components(nodes, least)}
