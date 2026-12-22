@@ -99,7 +99,7 @@ app) and nothing is run.
 Lite with `ENFORCER_BASE_URL` and `ENFORCER_API_KEY`. **This starts real model
 workers, which cost money**, run commands and change files under the folder
 and may push branches and open pull requests. It asks first, and the question is
-where the number of workers and the folder are set. There is no default folder:
+where the number of workers and the folder are set. A folder that does not exist is created when you confirm. There is no default folder:
 a run is refused until you give an absolute path (or one starting with `~`).
 
 While it runs, the panel shows what `enforcer dispatch status` says, and

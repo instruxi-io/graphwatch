@@ -6,14 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Panel, RUN_ONLY_LITE } from "../graphwatch/panel.js";
 import { LOCATE, parseLocate } from "../graphwatch/lite.js";
-import { DISPATCH, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId } from "../graphwatch/run.js";
+import { DISPATCH, MAKE, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId } from "../graphwatch/run.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const ID = "01a29de5-50d5-7000-8c36-7d05dd40b762";
 
 /** Lite on 7717 with one plan, and a dispatcher that only records what it is asked. */
 function machine(over = {}) {
-  const world = { enforcer: "1.15.6 /e/enforcer", running: "", start: ok("ok  a: fine\ndispatching g1: pid 5\n"), dispatched: [], imports: [], clock: 0, port: 7717, ...over };
+  const world = { enforcer: "1.15.6 /e/enforcer", running: "", start: ok("ok  a: fine\ndispatching g1: pid 5\n"), dispatched: [], imports: [], made: [], clock: 0, port: 7717, ...over };
   const host = {
     exec: async (cmd, args) => {
       if (cmd === "sh" && args[1] === LOCATE) return ok(`userHome=/h\nliteHome=/h/lite\ngraphwatch=/b/graphwatch\ngwlite=/b/gwlite\nenforcer=${world.enforcer}\n`);
@@ -23,6 +23,10 @@ function machine(over = {}) {
         if (words[0] === "status") return ok(words[1] ? "dispatcher: running (pid 5)\nworkers (1):\n  a  0 min  sonnet\nneeds you: 0\n" : world.running);
         if (words[0] === "stop") return ok();
         return world.start;
+      }
+      if (cmd === "sh" && args[1] === MAKE) {
+        world.made.push(args[3]);
+        return world.mkdir ?? ok();
       }
       if (cmd === "sh") return ok("holds\n");
       if (cmd === "/b/gwlite") {
@@ -58,6 +62,28 @@ test("run starts nothing until confirmed, and a second click does not confirm", 
   world.clock += 1000;
   await panel.startRun();
   assert.deepEqual(starts(), [{ base: "http://127.0.0.1:7717", keyFile: "/h/lite/token", dir: "/h/code", words: ["g1", "--workers", "2", "--attend", "--repo-root", "/h/code"] }]);
+});
+
+test("the folder is made only on confirm, and a failure starts nothing", async () => {
+  const { world, panel, starts } = machine({ mkdir: { code: 1, stdout: "", stderr: "mkdir: cannot create directory '/apps': Permission denied\n" } });
+  await panel.tick();
+  panel.askRun(1, "/apps/x");
+  assert.match(panel.runAsk.sentence, /\/apps\/x \(created if it does not exist\)/);
+  assert.deepEqual(world.made, []);
+  world.clock += 1000;
+  await panel.startRun();
+  assert.deepEqual(world.made, ["/apps/x"]);
+  assert.equal(starts().length, 0);
+  assert.match(panel.runError, /Could not create the folder \/apps\/x: .*Permission denied/);
+});
+
+test("the folder script makes parents and refuses a file", () => {
+  const root = mkdtempSync(join(tmpdir(), "gw-make-"));
+  const run = (dir) => execFileSync("sh", ["-c", MAKE, "sh", dir], { stdio: "pipe" });
+  run(join(root, "a b", "c"));
+  run(join(root, "a b", "c"));
+  writeFileSync(join(root, "f"), "");
+  assert.throws(() => run(join(root, "f")));
 });
 
 test("a cancelled, moved or refused run", async () => {

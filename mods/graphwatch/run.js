@@ -35,6 +35,9 @@ export const DISPATCH = `${SETUP}exec "$e" dispatch "$@"\n`;
 // `stop` waits for the running workers, up to ten minutes; it is left to do so.
 export const STOP = `${SETUP}"$e" dispatch stop "$1" >/dev/null 2>&1 </dev/null &\nsleep 1\n`;
 
+// $1 the folder workers were given. A file in its place, or no permission, fails.
+export const MAKE = `mkdir -p -- "$1"`;
+
 /** The sh arguments for one dispatcher command. */
 export const dispatchArgs = ({ enforcer, base, keyFile, dir = "" }, words, script = DISPATCH) =>
   ["-c", script, "sh", enforcer, base, keyFile, dir, ...words];
@@ -66,7 +69,7 @@ export function statusLines(stdout) {
 export function runSentence({ name, workers, folder }) {
   return `Start real workers for plan “${name}” on Lite on this computer? This runs up to ${workers} model worker${workers === 1 ? "" : "s"}`
     + ` through \`enforcer dispatch\`, which costs real money until the plan finishes or you stop it.`
-    + ` They run commands and change files under ${folder || "the folder you choose"}, and may push branches and open pull requests.`;
+    + ` They run commands and change files under ${folder ? `${folder} (created if it does not exist)` : "the folder you choose"}, and may push branches and open pull requests.`;
 }
 
 /** The id in `gwlite import`'s "imported <slug> (<id>) hash …". */

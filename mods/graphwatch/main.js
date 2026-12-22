@@ -862,7 +862,7 @@ export default class GraphWatch extends View {
       if (canRun) {
         out.children(this.runChoices(t))
           .child(div().w_full().text_color(t.muted).child(
-            `“New epoch and run” also starts up to ${this.workers} model worker${this.workers === 1 ? "" : "s"}, which costs real money until the plan finishes or you stop it. They run commands and change files under that folder, and may push branches and open pull requests.`));
+            `“New epoch and run” also starts up to ${this.workers} model worker${this.workers === 1 ? "" : "s"}, which costs real money until the plan finishes or you stop it. They run commands and change files under that folder (created if it does not exist), and may push branches and open pull requests.`));
       }
       if (c.why) out.child(div().w_full().text_color(t.ansi3).child(c.why));
       if (p.runError) out.child(div().w_full().text_color(t.blocked).child(p.runError));
