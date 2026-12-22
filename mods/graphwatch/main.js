@@ -7,7 +7,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import {
-  exec, hc, readTextFile, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
+  exec, hc, readTextFile, pickFiles, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
 import { POLL_MS, itemView, stepCounts, directory, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
@@ -19,6 +19,9 @@ const SAVED = "graphwatch.endpoints";
 const LAST = "graphwatch.endpoint";
 const CLOSED = "graphwatch.closed";
 const TABS = "graphwatch.tabs"; // the graph tab of each endpoint and graph
+const FOCUS = "graphwatch.focus"; // the step a graph tab is asked to show
+const FOCUS_MS = 120000; // a tab opened this soon after the press still goes to it
+const FOLDER = "graphwatch.folder"; // where workers work
 const RETRY_MS = 250;
 
 export default class GraphWatch extends View {
@@ -30,6 +33,10 @@ export default class GraphWatch extends View {
     this.opening = false;
     this.redraw = false;
     this.filter = "";
+    this.newPlan = false;
+    this.workers = 1;
+    this.focus = null; // asked for and not yet shown
+    this.focused = 0;
     const host = {
       exec: (cmd, args, opts) => exec(cmd, args, opts),
       hc: (args) => hc(args),
@@ -54,6 +61,7 @@ export default class GraphWatch extends View {
       closed: () => shared(CLOSED) ?? {},
       saveClosed: (map) => setShared(CLOSED, map),
       openTabs: () => shared(TABS) ?? {},
+      pickFiles: (options) => pickFiles(options),
     };
     this.timers = [];
     const given = props();
@@ -96,6 +104,7 @@ export default class GraphWatch extends View {
     if (!this.tab || !where.panes.some((p) => p.mod === "graphwatch" && p.tab === this.tab)) this.tab = ownTab(where);
     const visible = shown({ ...where, tab: this.tab });
     this.claimTab(where);
+    this.takeFocus();
     if (visible && now - this.last >= POLL_MS && this.panel.due()) {
       this.last = now;
       cx.spawn(async (cx) => {
@@ -119,14 +128,35 @@ export default class GraphWatch extends View {
     if (tabs[key] !== this.tab) setShared(TABS, { ...tabs, [key]: this.tab });
   }
 
+  /** A "Show in plan" pressed in the panel, for this tab's plan. */
+  takeFocus() {
+    if (!this.pinned) return;
+    const asked = shared(FOCUS);
+    if (!asked || asked.at === this.focused || asked.key !== tabKey(this.pinned) || Date.now() - asked.at > FOCUS_MS) return;
+    this.focused = asked.at;
+    this.focus = asked;
+    this.redraw = true;
+  }
+
+  /** The drawn step the asked-for item is about. */
+  focusStep(data) {
+    const { item } = this.focus;
+    const node = data.nodes.find((n) => itemsFor(data, n).some((i) => i.id === item.id))
+      ?? data.nodes.find((n) => n.key === item.node || n.id === item.id);
+    this.panel.message = node ? "" : `${item.node || "That step"} is not drawn in this plan any more.`;
+    return node ? { id: node.id, at: this.focus.at } : null;
+  }
+
   flush(cx) {
     if (!this.redraw) return;
     this.redraw = false;
     this.makeInputs();
     const read = this.pinned && this.panel.snapshot();
-    if (read && read.text !== this.drawnText) {
+    if (read && (read.text !== this.drawnText || this.focus)) {
       this.drawnText = read.text;
-      this.graph.set_props({ snapshot: read.data, onSelect: this.onStep });
+      const focus = this.focus ? this.focusStep(read.data) : null;
+      this.focus = null;
+      this.graph.set_props({ snapshot: read.data, onSelect: this.onStep, focus });
     }
     cx.notify();
   }
@@ -142,8 +172,13 @@ export default class GraphWatch extends View {
   }
 
   makeInputs() {
-    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"]]) {
+    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["folder", "folder to work in (default ~/apps)"]]) {
       this.input(key, label);
+    }
+    if (!this.folderSet && this.inputs.folder) {
+      this.folderSet = true;
+      const saved = checking() ? "" : shared(FOLDER);
+      if (saved) this.inputs.folder.set_value(saved);
     }
     for (const item of this.panel.counts[this.panel.selected]?.items ?? []) {
       for (const f of itemView(item).fields) this.input(`${item.id}.${f.name}`, f.label);
@@ -166,6 +201,91 @@ export default class GraphWatch extends View {
 
   terminal() {
     return this.launch(() => this.panel.watch(spaces()));
+  }
+
+  /** Open, and go to the step this item is about. */
+  show(item) {
+    const e = this.panel.endpoint();
+    setShared(FOCUS, {
+      key: tabKey({ endpoint: e.id, base: e.base, keyFile: e.keyFile, graph: this.panel.selected }),
+      item: { id: item.id, node: item.node ?? "" },
+      at: Date.now(),
+    });
+    return this.open();
+  }
+
+  async choose() {
+    try {
+      const files = await pickFiles({ prompt: "A plan document (JSON)", multiple: false });
+      if (files?.[0]) this.inputs.plan.set_value(files[0]);
+    } catch (e) {
+      this.panel.importError = `No file picker here (${String(e?.message ?? e)}): type the path.`;
+    }
+    this.redraw = true;
+  }
+
+  renderNewPlan(t) {
+    const p = this.panel;
+    if (p.endpoint().id !== "lite" || !p.lite?.running || !p.tools?.gwlite) return [];
+    const head = h_flex().w_full().flex_none().child(this.button("new", this.newPlan ? "Cancel new plan" : "New plan…", t, () => {
+      this.newPlan = !this.newPlan;
+      p.importError = "";
+      this.redraw = true;
+    }));
+    if (!this.newPlan) return [head];
+    return [head, v_flex().w_full().flex_none().gap(4)
+      .child(this.note("Files a plan document (JSON: name, and nodes with key, type, title, requires) at the top level. Nothing is run.", t.muted))
+      .child(this.field("plan", t))
+      .child(h_flex().w_full().gap(8).items_center()
+        .child(this.button("choose", "Choose file…", t, () => this.choose()))
+        .child(this.button("import", p.importing ? "Importing…" : "Import", t, async () => {
+          if (await p.importPlan(this.value("plan"))) {
+            this.newPlan = false;
+            this.inputs.plan.set_value("");
+          }
+          this.redraw = true;
+        }, true)))
+      .child(p.importError ? this.note(p.importError, t.blocked) : div())];
+  }
+
+  /** Run: the dispatcher of the chosen plan, and starting or stopping it. */
+  renderRun(t) {
+    const p = this.panel;
+    const why = p.runBlocker();
+    if (why) return [this.note(why, t.dim)];
+    const run = p.runs[p.selected];
+    const out = [];
+    const mine = `http://127.0.0.1:${p.lite.port}`;
+    if (run?.server) {
+      out.push(h_flex().w_full().flex_none().gap(8).items_center()
+        .child(div().flex_1().min_w(0).font_semibold().text_color(t.ansi3).child(run.stopping ? "Stopping: running workers finish, no new ones start." : "The dispatcher is running."))
+        .child(run.stopping ? div() : this.button("stop", p.runBusy === "stop" ? "Stopping…" : "Stop", t, () => p.stopRun())));
+      if (run.server !== mine) out.push(this.note(`Started when Lite was at ${run.server}; it cannot reach Lite there now. Stop it, then run again.`, t.blocked));
+    } else if (p.runAsk) {
+      // Cancel sits where Run was, so a second click starts nothing.
+      out.push(v_flex().w_full().flex_none().gap(6).p(10).rounded(8).border(1).border_color(t.accent).bg(t.raised)
+        .child(div().w_full().font_semibold().child(p.runAsk.sentence))
+        .child(h_flex().w_full().gap(8)
+          .child(this.button("run-no", "Cancel", t, () => p.cancelRun()))
+          .child(div().flex_1())
+          .child(this.button("run-yes", p.runBusy === "start" ? "Checking and starting…" : "Start workers", t, () => p.startRun(), true))));
+    } else {
+      out.push(h_flex().w_full().flex_none().gap(6).items_center()
+        .child(this.button("run", "Run…", t, () => {
+          setShared(FOLDER, this.value("folder"));
+          p.askRun(this.workers, this.value("folder"));
+        }))
+        .child(div().flex_none().text_color(t.muted).child("workers"))
+        .children([1, 2, 3].map((n) => this.button(`w-${n}`, String(n), t, () => {
+          this.workers = n;
+          this.redraw = true;
+        }, this.workers === n)))
+        .child(div().flex_1().min_w(0).child(this.field("folder", t))));
+    }
+    if (run?.lines.length) out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).children(run.lines.map((l) => div().w_full().child(l))));
+    if (run?.error) out.push(this.note(run.error, t.blocked));
+    if (p.runError) out.push(this.note(p.runError, t.blocked));
+    return out;
   }
 
   /** Runs the command `make` gives, or shows why not. One at a time: a double click opens one tab. */
@@ -314,6 +434,9 @@ export default class GraphWatch extends View {
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(item.node || "the graph"))
         .child(div().flex_none().text_color(t.dim).child(view.kind)))
       .child(div().w_full().child(view.title));
+    if (!this.pinned && (item.node || item.type !== "review")) {
+      card.child(h_flex().child(this.button(`show-${item.id}`, "Show in plan", t, () => this.show(item))));
+    }
     if (view.detail) card.child(div().w_full().text_color(t.muted).child(view.detail));
     if (view.none) card.child(div().w_full().text_color(t.dim).child(view.none));
     else if (p.stale(p.selected)) card.child(div().w_full().text_color(t.dim).child("Not answerable until it is read again."));
@@ -349,6 +472,7 @@ export default class GraphWatch extends View {
         stepCounts(p.nodes[graph.id], c?.items).map((s) => h_flex().gap(4)
           .child(div().text_color(t[s.color]).child(s.mark))
           .child(div().text_color(t.muted).child(`${s.n} ${s.label}`)))),
+      ...this.renderRun(t),
     ];
     if (this.openError) out.push(this.note(this.openError, t.blocked));
     if (p.message) out.push(this.note(p.message, t.ansi6));
@@ -407,6 +531,6 @@ export default class GraphWatch extends View {
       body.child(this.note("Install it with `go install github.com/instruxi-io/graphwatch@latest`, or take a binary from github.com/instruxi-io/graphwatch/releases. This panel finds it on its next look.", t.muted));
     }
     if (p.graphsError) body.child(this.note(p.graphsError, t.blocked));
-    return body.children(this.renderGraphs(t)).children(this.renderSelected(t));
+    return body.children(this.renderNewPlan(t)).children(this.renderGraphs(t)).children(this.renderSelected(t));
   }
 }

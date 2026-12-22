@@ -1,7 +1,8 @@
 # Graph Watch, a mod for the Herdr desktop app
 
 A panel that shows what each plan in graphwatch is doing and what waits on you,
-and answers it. It reads and writes only through the `graphwatch` command.
+and answers it. It reads and answers plans through the `graphwatch` command; **New plan** uses
+`gwlite` and **Run** uses `enforcer`.
 
 ![The panel](../pictures/panel.png)
 
@@ -36,6 +37,8 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
   endpoint changed since you were asked. A refusal is shown in the server's own words. A gate that lists
   no options takes a typed decision; unless the gate names which answers
   proceed, any answer lets the work go on.
+- **Show in plan** on a needs-you item opens that graph's tab with the step
+  selected and in view.
 - **Open** draws the plan natively in a tab of its own (below). **Terminal
   view** starts `graphwatch --graph <id>` in a terminal on this computer.
 - It reads only while it can be seen, and only some needs-you lists per pass:
@@ -43,6 +46,31 @@ Then open the command palette and pick **Graph Watch** (a dialog) or
   graphs), then 4, so with many graphs a count can be over a minute old.
 
 ![Confirming an answer](../pictures/confirm.png)
+
+## New plan
+
+On Lite, **New plan…** files a plan document into Lite with `gwlite import`:
+type its path or pick the file. A plan document is JSON with a `name` and
+`nodes` (`key`, `type`, `title`, `requires`). It lands at the top level (move it
+into a folder in the Lite app) and nothing is run.
+
+## Run
+
+**Run…** starts the Enforcer plugin's dispatcher for the chosen plan:
+`enforcer dispatch <graph> --workers N --attend --repo-root <folder>`, pointed at
+Lite with `ENFORCER_BASE_URL` and `ENFORCER_API_KEY`. **This starts real model
+workers, which cost money**, run commands and change files under the folder
+(default `~/apps`), and may push branches and open pull requests. It asks first.
+
+While it runs, the panel shows what `enforcer dispatch status` says, and
+**Stop** runs `enforcer dispatch stop`: no new workers start, and the running
+ones finish their step. `--attend` keeps the dispatcher waiting while something
+needs you.
+
+It needs the dispatcher at 1.15.3 or newer (the newest one installed is used)
+and is offered for **Lite on this computer only**. For another endpoint start
+`enforcer dispatch` yourself. The shell that starts it reads Lite's key file and
+passes the key to the dispatcher; the mod itself never reads it.
 
 ## The graph tab
 
@@ -75,7 +103,7 @@ the tab says so and reads nothing.
 | Hosted | nothing: graphwatch's own default server and sign-in |
 | One you add | your base URL, and your key file if you name one |
 
-The mod never reads a key. It hands graphwatch the file's path, and Lite's key
+The mod never reads a key (see **Run** for the dispatcher). It hands graphwatch the file's path, and Lite's key
 file only goes to `127.0.0.1` on the port Lite is running on. A key file is not
 accepted for an `http://` server on another machine.
 
@@ -104,7 +132,8 @@ if the panel says it cannot find it.
 ## Limits
 
 Linux and macOS; Windows is not supported. Tested with Herdr app 0.1.21 on
-Linux, against Graph Watch Lite. The hosted service, macOS and a desktop
+Linux, against Graph Watch Lite. **Run** was tried with a stand-in dispatcher,
+not with real workers. The hosted service, macOS and a desktop
 launcher start have not been tried.
 
 ## Develop
@@ -114,5 +143,5 @@ node --test "mods/**/*.test.js" "mods/**/*.test.mjs"
 herdr-app check mods/graphwatch   # draws sample data, runs nothing
 ```
 
-`model.js`, `lite.js` and `panel.js` hold what can be tested without the app;
+`model.js`, `lite.js`, `run.js` and `panel.js` hold what can be tested without the app;
 `main.js` is the view.

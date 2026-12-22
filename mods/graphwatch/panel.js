@@ -3,9 +3,10 @@
 //
 // host: exec(cmd, args, opts), hc(args), readTextFile(path), health(port),
 //       sleep(ms), now(), saved(), save(list), closed(), saveClosed(map),
-//       openTabs()
+//       openTabs(), pickFiles(options)
 
 import * as m from "./model.js";
+import * as runner from "./run.js";
 import { locate, probeLite, startLite } from "./lite.js";
 
 /** Confirm is not taken this soon after the question: a double click's second press. */
@@ -23,6 +24,11 @@ export const NO_SNAPSHOT = "This graphwatch has no `snapshot` command, so it can
 const NO_SPACE = "Open a space on this computer first: the graph tab goes in one.";
 
 const noSnapshot = (r) => /unknown command "snapshot"/.test(r.stderr);
+
+/** How often the dispatcher of the plan on screen is asked after. */
+export const RUN_MS = 8000;
+
+export const RUN_ONLY_LITE = "Run is offered for Lite on this computer only. For this endpoint, start the dispatcher yourself: enforcer dispatch ";
 
 const GONE = "The endpoint this tab was opened for has been removed or changed. Close the tab and open the graph from the panel again.";
 
@@ -61,6 +67,12 @@ export class Panel {
     this.confirm = null;
     this.errors = {}; // item id -> why its answer was not taken
     this.message = "";
+    this.runs = {}; // graph id -> { server, lines, stopping, at }
+    this.runAsk = null; // the question before workers are started
+    this.runError = "";
+    this.runBusy = "";
+    this.importError = "";
+    this.importing = false;
     snapshots.delete(this);
     if (this.pin) {
       this.selected = this.pin.graph;
@@ -125,6 +137,8 @@ export class Panel {
     this.selected = graph;
     this.chosen = true;
     this.confirm = null;
+    this.runAsk = null;
+    this.runError = "";
     this.message = "";
     this.changed();
     return this.tick();
@@ -223,6 +237,7 @@ export class Panel {
       // A plan with something to answer is not switched away from, clicked or not.
       if (!this.chosen && !this.counts[this.selected]?.items?.length) this.selected = m.sortGraphs(this.graphs, this.counts)[0]?.id ?? "";
       if (this.selected) await this.readNodes(this.selected, flags, gen);
+      if (this.selected) await this.readRun(this.selected, gen);
     } catch (e) {
       if (gen === this.gen) this.failed(String(e?.message ?? e));
     }
@@ -269,6 +284,169 @@ export class Panel {
   async readNodes(graph, flags, gen) {
     const r = await this.graphwatch(m.nodesArgs(graph, flags));
     if (gen === this.gen && r.code === 0) this.nodes[graph] = JSON.parse(r.stdout);
+  }
+
+  /** Why this plan cannot be run from here, or "". */
+  runBlocker() {
+    if (this.endpoint().id !== "lite") return `${RUN_ONLY_LITE}${this.selected}`;
+    if (!this.lite?.running) return "Run needs Graph Watch Lite to be running.";
+    const found = this.tools?.enforcer;
+    const need = `Run needs the Enforcer dispatcher, ${runner.MIN_ENFORCER} or newer (the Enforcer plugin, or npm install -g @instruxi-io/enforcer).`;
+    if (!found) return need;
+    return runner.enforcerFit(found.split(" ")[0]) ? "" : `${need} The newest here is ${found.split(" ")[0]}.`;
+  }
+
+  dispatcher(base, dir = "") {
+    return {
+      enforcer: this.tools.enforcer.slice(this.tools.enforcer.indexOf(" ") + 1),
+      base: base || `http://127.0.0.1:${this.lite.port}`,
+      keyFile: `${this.tools.liteHome}/token`,
+      dir,
+    };
+  }
+
+  async dispatch(words, { base, dir, script, timeout = 30000 } = {}) {
+    return this.host.exec("sh", runner.dispatchArgs(this.dispatcher(base, dir), words, script), { timeout });
+  }
+
+  /** Whether a dispatcher works this plan, and what it says. Asked again every few seconds. */
+  async readRun(graph, gen = this.gen, now = false) {
+    if (this.runBlocker()) return;
+    const held = this.runs[graph];
+    if (!now && held && this.host.now() - held.at < RUN_MS) return;
+    const mine = `http://127.0.0.1:${this.lite.port}`;
+    try {
+      const all = await this.dispatch(["status"]);
+      if (gen !== this.gen) return;
+      if (all.code !== 0) {
+        this.runs[graph] = { server: "", lines: [], error: m.said(all), at: this.host.now() };
+        return;
+      }
+      const server = runner.runningOn(all.stdout, m.word(graph), mine);
+      let lines = [];
+      // One that ran and ended is asked too: its last line says why.
+      if (server === mine || (!server && held?.lines.length)) {
+        const one = await this.dispatch(["status", m.word(graph)]);
+        if (gen !== this.gen) return;
+        lines = one.code === 0 ? runner.statusLines(one.stdout) : [m.said(one)];
+      }
+      this.runs[graph] = { server, lines, stopping: Boolean(server && held?.stopping), at: this.host.now() };
+    } catch (e) {
+      this.runs[graph] = { server: held?.server ?? "", lines: [], error: String(e?.message ?? e), at: this.host.now() };
+    }
+    this.changed();
+  }
+
+  /** A press of Run: nothing starts until it is confirmed. */
+  askRun(workers, folder) {
+    this.runError = "";
+    this.runAsk = null;
+    this.confirm = null;
+    this.chosen = true;
+    try {
+      const why = this.runBlocker();
+      if (why) throw new Error(why);
+      const graph = this.graphs.find((g) => g.id === this.selected);
+      if (!graph) return;
+      const home = this.tools.userHome;
+      let dir = String(folder ?? "").trim() || `${home}/apps`;
+      if (dir === "~" || dir.startsWith("~/")) dir = `${home}${dir.slice(1)}`;
+      if (!dir.startsWith("/")) throw new Error("The folder to work in must be an absolute path (or start with ~/).");
+      this.runAsk = {
+        graph: m.word(graph.id), workers, dir, gen: this.gen, port: this.lite.port, at: this.host.now(),
+        sentence: runner.runSentence({ name: m.planName(graph, this.graphs), workers, folder: dir }),
+      };
+    } catch (e) {
+      this.runError = String(e?.message ?? e);
+    }
+    this.changed();
+  }
+
+  cancelRun() {
+    this.runAsk = null;
+    this.changed();
+  }
+
+  async startRun() {
+    const c = this.runAsk;
+    if (!c || this.runBusy || c.gen !== this.gen || this.host.now() - c.at < CONFIRM_MS) return;
+    this.runBusy = "start";
+    this.changed();
+    try {
+      await this.probe();
+      if (this.runAsk === c && c.gen === this.gen) {
+        if (!this.lite.running || this.lite.port !== c.port) throw new Error(MOVED);
+        // The preflight comes first and can take a while; the dispatcher then runs on its own.
+        const r = await this.dispatch(runner.startWords(c.graph, c.workers, c.dir), { dir: c.dir, timeout: 180000 });
+        if (c.gen === this.gen) {
+          if (r.code !== 0) {
+            const text = `${r.stdout}\n${r.stderr}`.split("\n").filter((l) => l && !l.startsWith("ok "));
+            this.runError = text.slice(-8).join("\n") || `exit ${r.code}`;
+          } else this.runs[c.graph] = { server: `http://127.0.0.1:${c.port}`, lines: ["Starting…"], at: 0 };
+        }
+      }
+    } catch (e) {
+      if (c.gen === this.gen) this.runError = String(e?.message ?? e);
+    }
+    this.runBusy = "";
+    if (this.runAsk === c) this.runAsk = null;
+    this.changed();
+    return this.tick();
+  }
+
+  /** No new workers start; the running ones finish their step. */
+  async stopRun() {
+    const graph = this.selected;
+    const run = this.runs[graph];
+    if (!run?.server || this.runBusy || this.runBlocker()) return;
+    this.runBusy = "stop";
+    this.runError = "";
+    this.changed();
+    try {
+      const r = await this.dispatch([m.word(graph)], { base: run.server, script: runner.STOP });
+      if (r.code !== 0) this.runError = m.said(r);
+      else run.stopping = true;
+      run.at = 0;
+    } catch (e) {
+      this.runError = String(e?.message ?? e);
+    }
+    this.runBusy = "";
+    this.changed();
+  }
+
+  /** Files a plan document into Lite and selects it. */
+  async importPlan(path) {
+    if (this.importing) return false;
+    this.importError = "";
+    this.importing = true;
+    this.changed();
+    const gen = this.gen;
+    let done = false;
+    try {
+      let file = String(path ?? "").trim();
+      if (file.startsWith("~/")) file = `${this.tools?.userHome}/${file.slice(2)}`;
+      if (this.endpoint().id !== "lite") throw new Error("New plan files into Lite on this computer only.");
+      if (!this.tools?.gwlite) throw new Error("gwlite was not found, so no plan can be filed.");
+      if (!file.startsWith("/")) throw new Error("Give the plan file's absolute path (or start with ~/).");
+      await this.probe();
+      if (!this.lite.running) throw new Error(this.lite.reason);
+      const r = await this.host.exec(this.tools.gwlite, ["import", file, "--home", this.tools.liteHome], { timeout: 30000 });
+      if (r.code !== 0) throw new Error(m.said(r).replace(/^gwlite import: /, ""));
+      if (gen === this.gen) {
+        this.selected = runner.importedId(r.stdout) || this.selected;
+        this.chosen = true;
+        this.confirm = null;
+        this.runAsk = null;
+        this.message = r.stdout.trim().replace(/ hash \w+$/, "");
+        done = true;
+      }
+    } catch (e) {
+      if (gen === this.gen) this.importError = String(e?.message ?? e);
+    }
+    this.importing = false;
+    this.changed();
+    if (done) await this.tick();
+    return done;
   }
 
   async startLite() {
