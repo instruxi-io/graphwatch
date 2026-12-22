@@ -208,3 +208,58 @@ test("the parent is told the selected step, and that it went", () => {
   view.update({ snapshot: { ...small(), nodes: small().nodes.filter((n) => n.id !== "signoff") }, onSelect: (id) => told.push(id) });
   assert.deepEqual(told, ["signoff", null]);
 });
+
+const pick = (view, id) => find(view, `view-${id}`).handlers.on_click({}, cx);
+const history = () => ({
+  now: "2026-01-01T12:00:00Z",
+  nodes: [{ node_id: "schema", key: "schema", segments: [{ kind: "work", actor: "agent", run_status: "succeeded", from: "2026-01-01T10:00:00Z", to: "2026-01-01T10:05:00Z" }] }],
+});
+
+test("every view draws and selects a step, and the pick is passed on", () => {
+  const picked = [];
+  const view = open(small());
+  view.update({ snapshot: small(), onView: (id) => picked.push(id) });
+  size(view);
+  for (const id of ["branch", "mycelium"]) {
+    pick(view, id);
+    assert.equal(steps(view).length, small().nodes.length, id);
+    find(view, "step-signoff").handlers.on_click({}, cx);
+    assert.ok(words(view).includes("answers: approve, reject"), id);
+    find(view, "detail-close").handlers.on_click({}, cx);
+  }
+  pick(view, "waterfall");
+  assert.ok(words(view).some((w) => w.includes("Reading the plan's timeline")));
+  view.update({ snapshot: small(), onView: (id) => picked.push(id), timeline: history() });
+  find(view, "bar-schema").handlers.on_click({}, cx);
+  assert.equal(view.selected, "schema");
+  view.update({ snapshot: small(), onView: (id) => picked.push(id) });
+  assert.ok(find(view, "bar-schema"), "a refresh without the timeline keeps it");
+  pick(view, "activity");
+  assert.ok(find(view, "log-0"));
+  assert.deepEqual(picked, ["branch", "mycelium", "waterfall", "activity"]);
+});
+
+test("arrows walk the lines of a log, both lines of one step", () => {
+  const view = open(small());
+  size(view);
+  view.update({ snapshot: small(), view: "activity", timeline: history() });
+  const press = (key) => find(view, "plan-graph").handlers.on_key_down({ key, modifiers: {} }, { ...cx, stop_propagation() {} });
+  press("down");
+  assert.equal(view.selected, "schema");
+  press("down");
+  assert.equal(view.cursor, 1);
+});
+
+test("branch and mycelium do not move the picture about on a selection", () => {
+  Object.assign(at, { x: 0, y: 0 });
+  const view = open(many(200));
+  size(view);
+  for (const id of ["branch", "mycelium"]) {
+    pick(view, id);
+    assert.deepEqual(marker(view).calls.top, [0], id);
+    assert.deepEqual(marker(view).calls.left, [0], id);
+    view.select("n3", cx);
+    assert.deepEqual(marker(view).calls.top, [0], id);
+    view.select(null, cx);
+  }
+});

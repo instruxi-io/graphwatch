@@ -35,6 +35,7 @@ const GONE = "The endpoint this tab was opened for has been removed or changed. 
 // The snapshot each pinned panel read last, kept off its properties: the app
 // copies what a view can reach before an update and gives up past 10,000 objects.
 const snapshots = new WeakMap();
+const timelines = new WeakMap(); // the timeline, for the views that draw it
 
 export class Panel {
   /** `pin` ({ graph, name, base, keyFile }) holds this panel to one graph of one endpoint, for the graph tab. */
@@ -74,6 +75,7 @@ export class Panel {
     this.importError = "";
     this.importing = false;
     snapshots.delete(this);
+    timelines.delete(this);
     if (this.pin) {
       this.selected = this.pin.graph;
       this.chosen = true;
@@ -84,6 +86,11 @@ export class Panel {
   /** The pinned graph's last snapshot as { data, text }, or null. */
   snapshot() {
     return snapshots.get(this) ?? null;
+  }
+
+  /** The pinned graph's last timeline as { data, text, error }, or null. */
+  timeline() {
+    return timelines.get(this) ?? null;
   }
 
   endpoints() {
@@ -257,6 +264,25 @@ export class Panel {
     this.loaded = true;
     this.graphsError = "";
     this.setItems(graph, { items: held.data.needs_you ?? [], at: this.host.now(), error: "" });
+    if (this.wantsTimeline) await this.readTimeline(graph, flags, gen);
+  }
+
+  /** Read only while a view draws it. A failed read keeps the last one. */
+  async readTimeline(graph, flags, gen) {
+    const r = await this.graphwatch(m.timelineArgs(graph, flags));
+    if (gen !== this.gen) return;
+    const last = timelines.get(this);
+    let next;
+    try {
+      if (r.code !== 0) throw new Error(m.said(r));
+      next = last?.text === r.stdout && !last.error ? last : { text: r.stdout, data: JSON.parse(r.stdout), error: "" };
+    } catch (e) {
+      next = { text: last?.text ?? "", data: last?.data ?? null, error: String(e?.message ?? e) };
+    }
+    if (next !== last) {
+      timelines.set(this, next);
+      this.changed();
+    }
   }
 
   setItems(graph, next) {
