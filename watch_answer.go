@@ -214,6 +214,10 @@ func (s askState) checkText() string {
 			return err.Error()
 		case r.empty():
 			return textHint(s.item, a)
+		case s.item.Item == kindOverCap:
+			// The same refusal resolve gives, before the confirm step. The
+			// read at y is still the one that decides: this row may be old.
+			return notRaisedSentence(s.item.over, r)
 		}
 	}
 	return ""

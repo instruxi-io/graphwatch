@@ -13,7 +13,7 @@ func attendFake(t *testing.T) *fakeAPI {
 		"/graphs/g1/review/run:aaaaaaaa-1111/resolve": {200, map[string]any{
 			"success": true, "data": map[string]any{"action": "approve", "item_id": "run:aaaaaaaa-1111", "kind": "verdict_pending"}}},
 		"/graphs/g1/nodes/n2/decide": {200, map[string]any{
-			"success": true, "data": map[string]any{"frontier": []map[string]any{{"node_id": "n6", "key": "release", "title": "Release", "type": "task"}}}}},
+			"success": true, "frontier": []map[string]any{{"node_id": "n6", "key": "release", "title": "Release", "type": "task"}}}},
 	}
 	return f
 }
@@ -51,7 +51,9 @@ func TestAttendDecidesGateFromStdin(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d:\n%s", code, out)
 	}
-	if !strings.Contains(out, `ship-gate decided "ship"`) || !strings.Contains(out, "release") {
+	// The release step was not claimable before the gate was decided (its
+	// work_state in these nodes), so the decision released it.
+	if !strings.Contains(out, `ship-gate decided "ship"`) || !strings.Contains(out, "released 1:\n  release  Release") {
 		t.Errorf("outcome missing:\n%s", out)
 	}
 	var got decideRequest

@@ -209,12 +209,14 @@ func TestWatchConfirmSendsTheRaisedCapAndTheProfile(t *testing.T) {
 		}
 	}
 
-	press("capped", "a", "enter", "$", "3", "enter", "y")
+	// The row is over on turns, so the raise carries turns; the dollars go
+	// with them.
+	press("capped", "a", "enter", "5", " ", "$", "3", "enter", "y")
 	got := resolveBody(t, f)
-	if got["action"] != "continue" || got["max_usd"] != 3.0 || got["max_turns"] != nil {
+	if got["action"] != "continue" || got["max_usd"] != 3.0 || got["max_turns"] != 5.0 {
 		t.Errorf("continue body %v", got)
 	}
-	if !strings.Contains(strings.Join(said, "\n"), "raised: max_usd 3") {
+	if !strings.Contains(strings.Join(said, "\n"), "raised: max_turns 5, max_usd 3") {
 		t.Errorf("status %q", said)
 	}
 
