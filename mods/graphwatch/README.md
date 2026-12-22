@@ -64,10 +64,23 @@ No key starts a run or answers anything: those take a click and a confirm.
 
 ## New plan
 
-On Lite, **New plan…** files a plan document into Lite with `gwlite import`:
-type its path or pick the file. A plan document is JSON with a `name` and
-`nodes` (`key`, `type`, `title`, `requires`). It lands at the top level (move it
-into a folder in the Lite app) and nothing is run.
+On Lite on this computer, **New plan…** takes the place of the list, with two
+ways in.
+
+**Describe it** drafts a plan from what you write, with `gwlite plan`: Lite's own
+planner and the model connected in Lite. **Draft plan** calls that model, **which
+may cost money**, and so does each **Send changes** (also how a question from the
+planner is answered). Enter in the box makes a new line and starts nothing. The
+drafted steps are shown; **Accept** saves them as a graph, in a folder if you give
+one, and **Cancel draft** gives them up. Nothing is saved as a graph before
+**Accept** and nothing is run. A draft being worked on is found again if the
+dialog is closed. It needs a Graph Watch Lite that has `gwlite plan` (newer than
+0.1.21); an older one says so.
+
+**Import file** files a plan document with `gwlite import`: type its path or pick
+the file. A plan document is JSON with a `name` and `nodes` (`key`, `type`,
+`title`, `requires`). It lands at the top level (move it into a folder in the Lite
+app) and nothing is run.
 
 ## Run
 
