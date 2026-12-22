@@ -7,6 +7,7 @@
 
 import * as m from "./model.js";
 import * as runner from "./run.js";
+import * as draft from "./draft.js";
 import { locate, probeLite, startLite } from "./lite.js";
 
 /** Confirm is not taken this soon after the question: a double click's second press. */
@@ -54,6 +55,12 @@ export class Panel {
     this.starting = false;
     this.answering = false;
     this.startError = "";
+    // A draft belongs to Lite on this computer, so it outlives a change of
+    // endpoint, and the dialog being closed: only its id is kept.
+    const kept = pin ? null : host.savedDraft?.();
+    this.draft = kept?.id ? { id: kept.id, view: null, at: 0 } : null;
+    this.draftBusy = ""; // "start", "status", "refine", "accept" or "cancel"
+    this.draftError = "";
     this.forget();
   }
 
@@ -473,6 +480,118 @@ export class Panel {
     this.changed();
     if (done) await this.tick();
     return done;
+  }
+
+  /** Why a plan cannot be drafted from a description here, or "". */
+  draftBlocker() {
+    if (this.endpoint().id !== "lite") return draft.ONLY_LITE;
+    if (!this.tools?.gwlite) return "gwlite was not found, so no plan can be drafted.";
+    if (!this.lite?.running) return this.lite?.reason ?? "Looking for Graph Watch Lite…";
+    return "";
+  }
+
+  /** One `gwlite plan` command at a time; a second press while one runs does nothing. */
+  async planCommand(kind, words, done) {
+    if (this.draftBusy) return false;
+    this.draftBusy = kind;
+    if (kind !== "status") this.draftError = "";
+    this.changed();
+    let ok = false;
+    try {
+      const why = this.draftBlocker();
+      if (why) throw new Error(why);
+      const r = await this.host.exec(this.tools.gwlite, draft.planArgs(this.tools.liteHome, ...words), { timeout: 60000 });
+      if (r.code !== 0) throw new Error(draft.planError(r));
+      done(draft.parseDraft(r.stdout));
+      ok = true;
+    } catch (e) {
+      this.draftError = String(e?.message ?? e);
+      // A kept id that names no draft any more is let go.
+      if (kind === "status" && /not a plan draft|not found/i.test(this.draftError)) this.dropDraft();
+    }
+    this.draftBusy = "";
+    this.changed();
+    return ok;
+  }
+
+  keepDraft(view) {
+    this.draft = { id: view.id, view, at: this.host.now() };
+    this.host.saveDraft?.({ id: view.id });
+  }
+
+  dropDraft() {
+    this.draft = null;
+    this.host.saveDraft?.(null);
+  }
+
+  /** Starts the planner, which calls a model: only a press of the button does. */
+  async planStart(prompt) {
+    const text = String(prompt ?? "").trim();
+    if (this.draft) return false;
+    if (!text) {
+      this.draftError = "Describe the plan first.";
+      this.changed();
+      return false;
+    }
+    await this.probe();
+    return this.planCommand("start", ["start", "--", text], (v) => this.keepDraft(v));
+  }
+
+  /** Looks at a draft that is being planned, or one kept from before. */
+  async planPoll() {
+    const d = this.draft;
+    if (!d || this.draftBusy || this.draftBlocker()) return;
+    if (d.view && !draft.working(d.view)) return;
+    if (this.host.now() - d.at < draft.POLL_DRAFT_MS) return;
+    d.at = this.host.now();
+    await this.planCommand("status", ["status", d.id], (v) => {
+      this.draftError = "";
+      if (this.draft === d) this.keepDraft(v);
+    });
+  }
+
+  async planRefine(text) {
+    const words = String(text ?? "").trim();
+    const d = this.draft;
+    if (!d?.view || draft.working(d.view) || !words) return false;
+    return this.planCommand("refine", ["refine", "--", d.id, words], (v) => this.keepDraft(v));
+  }
+
+  /** Saves the draft as a graph, and selects it. */
+  async planAccept(folder) {
+    const d = this.draft;
+    if (d?.view?.state !== "ready") return false;
+    const gen = this.gen;
+    const where = String(folder ?? "").trim();
+    let saved = null;
+    await this.planCommand("accept", ["accept", ...(where ? ["--folder", where] : []), d.id], (v) => {
+      saved = v;
+      this.dropDraft();
+    });
+    if (!saved) return false;
+    if (gen === this.gen && saved.graph_id) {
+      this.selected = saved.graph_id;
+      this.chosen = true;
+      this.confirm = null;
+      this.runAsk = null;
+      this.message = `Saved “${saved.name}”. Nothing is run until you run it.`;
+    }
+    await this.tick();
+    return true;
+  }
+
+  /** Stops the planner and gives the draft up. A draft that cannot be told so is let go all the same. */
+  async planCancel() {
+    const d = this.draft;
+    if (!d || this.draftBusy) return false;
+    const over = ["failed", "cancelled"].includes(d.view?.state);
+    const ok = await this.planCommand("cancel", ["cancel", d.id], () => this.dropDraft());
+    if (!ok && (over || !d.view)) {
+      this.dropDraft();
+      this.draftError = "";
+      this.changed();
+    }
+    return !this.draft;
   }
 
   async startLite() {

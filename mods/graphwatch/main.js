@@ -5,11 +5,12 @@
 // the sign-in and the needs-you rules; this file only draws and presses.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import {
   exec, hc, readTextFile, pickFiles, shared, setShared, theme, checking, props, closeOverlay, run, spaces, panes, window,
 } from "herdr";
 import { Panel } from "./panel.js";
+import { COSTS, working, stateLine } from "./draft.js";
 import { POLL_MS, itemView, stepCounts, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
@@ -24,6 +25,7 @@ const FOCUS = "graphwatch.focus"; // the step a graph tab is asked to show
 const FOCUS_MS = 120000; // a tab opened this soon after the press still goes to it
 const FOLDER = "graphwatch.folder"; // where workers work
 const VIEW = "graphwatch.view"; // how a graph tab draws
+const DRAFT = "graphwatch.draft"; // the plan being drafted from a description
 const RETRY_MS = 250;
 
 export default class GraphWatch extends View {
@@ -36,6 +38,8 @@ export default class GraphWatch extends View {
     this.redraw = false;
     this.filter = "";
     this.newPlan = false;
+    this.planFrom = "describe"; // or "file"
+    this.areas = {};
     this.workers = 1;
     this.focus = null; // asked for and not yet shown
     this.focused = 0;
@@ -69,6 +73,8 @@ export default class GraphWatch extends View {
       closed: () => shared(CLOSED) ?? {},
       saveClosed: (map) => setShared(CLOSED, map),
       openTabs: () => shared(TABS) ?? {},
+      savedDraft: () => shared(DRAFT) ?? null,
+      saveDraft: (d) => setShared(DRAFT, d),
       pickFiles: (options) => pickFiles(options),
     };
     this.timers = [];
@@ -143,6 +149,12 @@ export default class GraphWatch extends View {
         this.flush(cx);
       });
     }
+    if (visible && this.newPlan && this.panel.draft) {
+      cx.spawn(async (cx) => {
+        await this.panel.planPoll();
+        this.flush(cx);
+      });
+    }
     // A field's typing does not redraw the list by itself.
     if (this.value("filter") !== this.filter) {
       this.filter = this.value("filter");
@@ -208,8 +220,11 @@ export default class GraphWatch extends View {
   }
 
   makeInputs() {
-    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["folder", "folder to work in (default ~/apps)"]]) {
+    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["draft.folder", "folder to save in (optional), e.g. Work/Releases"], ["folder", "folder to work in (default ~/apps)"]]) {
       this.input(key, label);
+    }
+    for (const [key, placeholder] of [["prompt", "What should the plan get done?"], ["changes", "Ask for changes, or answer the planner"]]) {
+      if (!this.areas[key]) this.areas[key] = TextareaState.new({ value: "", placeholder, rows: key === "prompt" ? 5 : 2 });
     }
     if (!this.watched && this.inputs.filter) {
       this.watched = true;
@@ -250,6 +265,8 @@ export default class GraphWatch extends View {
     const m = e.modifiers;
     if (m?.control || m?.alt || m?.platform || m?.shift) return;
     const p = this.panel;
+    // The list is not on screen while a new plan is being made.
+    if (this.planning()) return;
     let key = e.key;
     if (!this.keys.is_focused()) {
       // A field has the keyboard: only leaving the filter for the list is ours.
@@ -324,28 +341,124 @@ export default class GraphWatch extends View {
     this.redraw = true;
   }
 
+  /** Whether the new plan view stands where the list and the chosen plan do. */
+  planning() {
+    const p = this.panel;
+    return this.newPlan && p.endpoint().id === "lite" && Boolean(p.lite?.running && p.tools?.gwlite);
+  }
+
   renderNewPlan(t) {
     const p = this.panel;
-    if (p.endpoint().id !== "lite" || !p.lite?.running || !p.tools?.gwlite) return [];
-    const head = h_flex().w_full().flex_none().child(this.button("new", this.newPlan ? "Cancel new plan" : "New plan…", t, () => {
+    if (p.endpoint().id !== "lite") return [this.note("New plan files into Lite on this computer only.", t.dim)];
+    if (!p.lite?.running || !p.tools?.gwlite) return [];
+    const open = this.button("new", this.newPlan ? "← Back to plans" : p.draft ? "New plan… (draft waiting)" : "New plan…", t, () => {
       this.newPlan = !this.newPlan;
       p.importError = "";
+      p.draftError = "";
+      if (!this.newPlan) this.keys.focus();
       this.redraw = true;
-    }));
+    });
+    const head = h_flex().w_full().flex_none().gap(6).items_center().child(open);
     if (!this.newPlan) return [head];
-    return [head, v_flex().w_full().flex_none().gap(4)
-      .child(this.note("Files a plan document (JSON: name, and nodes with key, type, title, requires) at the top level. Nothing is run.", t.muted))
-      .child(this.field("plan", t))
-      .child(h_flex().w_full().gap(8).items_center()
+    const tab = (id, label) => this.button(`from-${id}`, label, t, () => {
+      this.planFrom = id;
+      this.redraw = true;
+    }, this.planFrom === id);
+    head.child(div().flex_1()).child(tab("describe", "Describe it")).child(tab("file", "Import file"));
+    const body = v_flex().w_full().flex_none().gap(8);
+    return [head, body.children(this.planFrom === "file" ? this.renderImport(t) : this.renderDraft(t))];
+  }
+
+  renderImport(t) {
+    const p = this.panel;
+    return [
+      this.note("Files a plan document (JSON: name, and nodes with key, type, title, requires) at the top level. Nothing is run.", t.muted),
+      this.field("plan", t),
+      h_flex().w_full().flex_none().justify_end().gap(8)
         .child(this.button("choose", "Choose file…", t, () => this.choose()))
         .child(this.button("import", p.importing ? "Importing…" : "Import", t, async () => {
           if (await p.importPlan(this.value("plan"))) {
             this.newPlan = false;
             this.inputs.plan.set_value("");
+            this.keys.focus();
           }
           this.redraw = true;
-        }, true)))
-      .child(p.importError ? this.note(p.importError, t.blocked) : div())];
+        }, true)),
+      ...(p.importError ? [this.note(p.importError, t.blocked)] : []),
+    ];
+  }
+
+  area(key, height, t) {
+    const state = this.areas[key];
+    if (!state) return div();
+    return Textarea.new(state).h(height).w_full().flex_none().px(8).py(4).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground);
+  }
+
+  /** A description, the planner's progress, what it drafted, and what to do with it. */
+  renderDraft(t) {
+    const p = this.panel;
+    const d = p.draft;
+    const error = p.draftError ? [this.note(p.draftError, t.blocked)] : [];
+    const actions = () => h_flex().w_full().flex_none().justify_end().gap(8);
+    const cancel = (label) => this.button("plan-cancel", p.draftBusy === "cancel" ? "Cancelling…" : label, t, async () => {
+      await p.planCancel();
+      this.redraw = true;
+    });
+    // Enter in the box makes a new line: only this button starts a model.
+    if (!d) {
+      return [
+        this.area("prompt", 110, t),
+        this.note(COSTS, t.muted),
+        actions().child(this.button("plan-start", p.draftBusy === "start" ? "Starting…" : "Draft plan", t, async () => {
+          if (await p.planStart(this.areas.prompt.value())) this.areas.changes.set_value("");
+          this.redraw = true;
+        }, true)),
+        ...error,
+      ];
+    }
+    const view = d.view;
+    if (!view) return [this.note("Reading the draft…", t.dim), actions().child(cancel("Discard")), ...error];
+    const busy = working(view);
+    const out = [
+      h_flex().w_full().flex_none().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(view.name)),
+      this.note(stateLine(view), busy ? t.ansi3 : view.state === "failed" ? t.blocked : t.muted),
+    ];
+    if (view.error) out.push(this.note(view.error, t.blocked));
+    if (view.message) out.push(this.note(view.message.replaceAll("**", ""), view.state === "question" ? t.foreground : t.muted));
+    if (view.steps.length) {
+      out.push(v_flex().id("draft-steps").w_full().flex_none().max_h(220).overflow_y_scroll().p(8).gap(4).rounded(8).border(1).border_color(t.border)
+        .children(view.steps.map((s, i) => h_flex().w_full().flex_none().gap(8)
+          .child(div().w(20).flex_none().text_color(t.dim).child(String(i + 1)))
+          .child(div().flex_1().min_w(0).truncate().child(`${s.type === "gate" ? "◇ " : ""}${s.title || s.key}`))
+          .child(div().flex_none().max_w(200).truncate().text_color(t.dim).child(s.requires?.length ? `after ${s.requires.join(", ")}` : "")))));
+    }
+    const over = ["failed", "cancelled"].includes(view.state);
+    if (!busy && !over) {
+      out.push(this.area("changes", 52, t));
+      out.push(this.note("Sending changes calls the model again.", t.dim));
+    }
+    if (view.state === "ready") out.push(this.field("draft.folder", t));
+    const row = actions().child(cancel(over ? "Start over" : "Cancel draft"));
+    if (!busy && !over) {
+      row.child(this.button("plan-refine", p.draftBusy === "refine" ? "Sending…" : "Send changes", t, async () => {
+        if (await p.planRefine(this.areas.changes.value())) this.areas.changes.set_value("");
+        this.redraw = true;
+      }));
+    }
+    if (view.state === "ready") {
+      row.child(this.button("plan-accept", p.draftBusy === "accept" ? "Saving…" : "Accept", t, async () => {
+        if (await p.planAccept(this.value("draft.folder"))) {
+          this.newPlan = false;
+          this.areas.prompt.set_value("");
+          this.inputs["draft.folder"].set_value("");
+          this.keys.focus();
+        }
+        this.redraw = true;
+      }, true));
+    }
+    out.push(row, ...error);
+    return out;
   }
 
   /** Run: the dispatcher of the chosen plan, and starting or stopping it. */
@@ -638,6 +751,8 @@ export default class GraphWatch extends View {
       body.child(this.note("Install it with `go install github.com/instruxi-io/graphwatch@latest`, or take a binary from github.com/instruxi-io/graphwatch/releases. This panel finds it on its next look.", t.muted));
     }
     if (p.graphsError) body.child(this.note(p.graphsError, t.blocked));
-    return body.children(this.renderNewPlan(t)).children(this.renderGraphs(t)).children(this.renderSelected(t));
+    body.children(this.renderNewPlan(t));
+    if (this.planning()) return body;
+    return body.children(this.renderGraphs(t)).children(this.renderSelected(t));
   }
 }
