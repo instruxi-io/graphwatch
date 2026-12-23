@@ -195,7 +195,8 @@ and say so in the commit.
 - `ENFORCER_API_KEY` goes only to `ENFORCER_BASE_URL`'s server (else the one in
   use), the plugin's saved sign-in only to the server it was saved for
   (`resolveAuth` in `auth.go`; the plugin's `src/credentials.mjs` has the same
-  rules). Never send a credential to another origin.
+  rules). Never send a credential to another origin: every `http.Client` takes
+  `sameOriginRedirect`, because net/http forwards `X-API-Key` across hosts.
 
 A key or sign-in with only `enforcer:read` is enough to watch. Demo mode also
 needs `enforcer:graph-graph-import.write` (graphwatch creates its demo graph

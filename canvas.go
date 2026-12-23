@@ -79,12 +79,14 @@ func (c *canvas) dot(px, py int, col rgb, pri float64) {
 	}
 }
 
-// put writes text at a cell. Text always wins over dots.
+// put writes text at a cell. Text always wins over dots. Every full-screen
+// view draws its text here, so this is where server text loses its control
+// characters (plainCells); a caller that measures text does it on plain text.
 func (c *canvas) put(cx, cy int, s string, col rgb, bold bool) {
 	if cy < 0 || cy >= c.h {
 		return
 	}
-	for _, r := range s {
+	for _, r := range plainCells(s) {
 		if cx >= 0 && cx < c.w {
 			i := cy*c.w + cx
 			c.text[i], c.tcol[i], c.tbold[i] = r, col, bold
@@ -98,6 +100,7 @@ func (c *canvas) putCentered(cx, cy int, s string, max int, col rgb, bold bool) 
 	if max <= 0 {
 		return
 	}
+	s = plainCells(s)
 	if utf8.RuneCountInString(s) > max {
 		r := []rune(s)
 		if max > 1 {

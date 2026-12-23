@@ -121,7 +121,7 @@ func assignedLine(n apiNodeFull) string {
 }
 
 func clip(s string, width int) string {
-	r := []rune(strings.ReplaceAll(s, "\n", " "))
+	r := []rune(plainCells(s))
 	if width > 0 && len(r) > width {
 		return string(r[:max(width-1, 0)]) + "…"
 	}

@@ -31,9 +31,12 @@ const maxCell = 60
 // reasons, reports and evidence are written by other accounts and agents, so a
 // raw ESC or BEL in one could retitle the window, clear the screen or ring the
 // bell. Every control character except tab and newline is shown as an escape
-// such as \x1b instead of being sent. Tools that print API text go through
-// this one function.
+// such as \x1b instead of being sent, and so is a bidirectional override,
+// which would show the text in another order than it was written. Tools that
+// print API text go through this one function; guardWriter catches the text
+// that did not.
 func clean(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD") // a lone 0x9b byte is a CSI to some terminals
 	if !strings.ContainsFunc(s, isControl) {
 		return s
 	}
@@ -42,7 +45,7 @@ func clean(s string) string {
 		switch {
 		case !isControl(r):
 			sb.WriteRune(r)
-		case r < 0x100 && r < 0x80:
+		case r < 0x80:
 			fmt.Fprintf(&sb, "\\x%02x", r)
 		default:
 			fmt.Fprintf(&sb, "\\u%04x", r)
@@ -51,12 +54,14 @@ func clean(s string) string {
 	return sb.String()
 }
 
-// isControl is C0, DEL and C1, except tab and newline.
+// isControl is C0, DEL and C1, except tab and newline, and the bidirectional
+// embeddings, overrides and isolates.
 func isControl(r rune) bool {
 	if r == '\t' || r == '\n' {
 		return false
 	}
-	return r < 0x20 || (r >= 0x7f && r <= 0x9f)
+	return r < 0x20 || (r >= 0x7f && r <= 0x9f) ||
+		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // renderTable prints column-aligned rows. A cell longer than maxCell is cut

@@ -116,10 +116,10 @@ func dispatch(args []string, stdout, stderr io.Writer) (code int, handled bool) 
 	// login and logout run before credential resolution: they are how a
 	// credential comes to exist.
 	if cmd.name == "login" {
-		return runLogin(args[1:], stdout, stderr), true
+		return runLogin(args[1:], &guardWriter{w: stdout}, &guardWriter{w: stderr}), true
 	}
 	if cmd.name == "logout" {
-		return runLogout(args[1:], stdout, stderr), true
+		return runLogout(args[1:], &guardWriter{w: stdout}, &guardWriter{w: stderr}), true
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
 	defer cancel()
@@ -184,6 +184,7 @@ func flagsFirst(fs *flag.FlagSet, args []string) []string {
 }
 
 func runCommand(ctx context.Context, cmd command, args []string, stdout, stderr io.Writer) int {
+	stderr = &guardWriter{w: stderr}
 	fs := flag.NewFlagSet("graphwatch "+cmd.name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	g := newGlobalFlags(fs)
@@ -213,6 +214,7 @@ func runCommand(ctx context.Context, cmd command, args []string, stdout, stderr 
 	cl.http.Timeout, cl.slowNote = *g.timeout, stderr
 	env := &cliEnv{client: cl, base: info.base, source: info.source, auth: info, out: stdout, errOut: stderr,
 		json: *g.json, limit: *g.limit, noColor: *g.noColor, isTTY: isTerminal(stdout), fs: fs}
+	env.out = &guardWriter{w: stdout, color: env.useColor(), json: env.json}
 	return cmd.run(ctx, env, fs.Args())
 }
 

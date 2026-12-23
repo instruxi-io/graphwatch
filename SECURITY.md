@@ -30,8 +30,11 @@ downloading it or with `go install github.com/instruxi-io/graphwatch@latest`.
   `sh -c`, to obtain request headers.
 - Every command is read-only except `decide`, `resolve`, `attend` (only when you
   type an answer) and `--demo` (creates and works a graph in your workspace).
-- Text from the API is printed with control characters escaped, so a hostile
-  graph title cannot drive your terminal.
+- It follows a redirect only within the origin it asked (scheme, host and
+  port), so no credential header and no refresh token goes to another server.
+- Text from the API is printed with control characters and bidirectional
+  overrides escaped, and drawn in the full-screen views without them, so a
+  hostile graph title cannot drive your terminal.
 
 ## Verifying a release
 
