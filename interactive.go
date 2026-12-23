@@ -175,6 +175,7 @@ func renderPicker(s pickerState, w, h int) []string {
 }
 
 func cut(s string, n int) string {
+	s = plainCells(s)
 	if r := []rune(s); len(r) > n {
 		return string(r[:max(n-1, 0)]) + "…"
 	}

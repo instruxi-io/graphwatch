@@ -207,8 +207,10 @@ func wfStateLook(n apiTimelineNode, held map[string]string) (string, rgb) {
 	return lk.Word, lk.Col
 }
 
+// wfPut writes s into row from column x and returns the column after it. The
+// rows are also printed as text (wfLines), so controls are dropped here too.
 func wfPut(row []wfCell, x int, s string, col rgb, bold bool) int {
-	for _, r := range s {
+	for _, r := range plainCells(s) {
 		if x >= 0 && x < len(row) {
 			row[x] = wfCell{r, col, bold}
 		}
@@ -263,6 +265,7 @@ func wfStatCols(w int, st *graphStats) []string {
 
 // wfPutR writes s so that it ends just before column end.
 func wfPutR(row []wfCell, end int, s string, col rgb) {
+	s = plainCells(s)
 	wfPut(row, end-utf8.RuneCountInString(s), s, col, false)
 }
 

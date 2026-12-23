@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -50,8 +51,13 @@ func (c *client) streamFrom(ctx context.Context, graphID, last string, fn func(s
 			req.Header.Set("Last-Event-ID", last)
 		}
 		began := time.Now()
-		var wait time.Duration                // the server's retry: hint, if it sent one
-		resp, err := (&http.Client{}).Do(req) // no timeout: the body never ends
+		var wait time.Duration // the server's retry: hint, if it sent one
+		// No timeout: the body never ends.
+		resp, err := (&http.Client{CheckRedirect: sameOriginRedirect}).Do(req)
+		if errors.Is(err, errRedirectOrigin) { // asking again gets the same answer
+			status("refused: " + err.Error())
+			return
+		}
 		if err == nil && resp.StatusCode == http.StatusOK {
 			refreshed = false
 			var closed *closedFrame

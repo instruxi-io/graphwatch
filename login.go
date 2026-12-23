@@ -349,7 +349,7 @@ func (t *tokenResponse) refreshExpiresIn() int64 {
 
 func newOAuthHTTP() *http.Client {
 	// The default transport: honours HTTPS_PROXY / NO_PROXY and the system CAs.
-	return &http.Client{Timeout: oauthHTTPTimeout}
+	return &http.Client{Timeout: oauthHTTPTimeout, CheckRedirect: sameOriginRedirect}
 }
 
 func discover(ctx context.Context, hc *http.Client, base string) (*oauthMeta, error) {

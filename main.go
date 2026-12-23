@@ -164,7 +164,7 @@ func watchMain() {
 			rng:  rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 7)),
 			logf: func(s string, col rgb) { v.mu.Lock(); v.say(s, col); v.mu.Unlock() }}
 		if err := d.create(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "graphwatch:", err)
+			fmt.Fprintln(os.Stderr, "graphwatch:", clean(err.Error()))
 			os.Exit(1)
 		}
 		*graphID = d.graphID
@@ -172,7 +172,7 @@ func watchMain() {
 
 	g, err := c.graph(ctx, *graphID)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "graphwatch:", err)
+		fmt.Fprintln(os.Stderr, "graphwatch:", clean(err.Error()))
 		os.Exit(1)
 	}
 	c.slowNote = nil
@@ -192,7 +192,7 @@ func watchMain() {
 		os.Exit(code)
 	}
 	undo()
-	fmt.Printf("graphwatch: %s (%s)\n", g.Slug, *graphID)
+	fmt.Printf("graphwatch: %s (%s)\n", clean(g.Slug), *graphID)
 }
 
 // watchNeedsRead is what the watch view does with every needs-you read: the

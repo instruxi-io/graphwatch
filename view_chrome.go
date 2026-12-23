@@ -67,6 +67,7 @@ type chromeShow struct{ events, seq, link, brand, disp, badge bool }
 // the viewer is drawn at 40 cells and more (tooSmall); under that, the count
 // goes before the name is lost altogether.
 func chromeRow(w int, in chromeIn) []chromePart {
+	in.title, in.disp, in.link = plainCells(in.title), plainCells(in.disp), plainCells(in.link) // measured below as drawn
 	show := chromeShow{events: true, seq: true, link: true, brand: true, disp: in.disp != "", badge: in.badge != ""}
 	order := []*bool{&show.events, &show.seq}
 	if in.link == "live" {
