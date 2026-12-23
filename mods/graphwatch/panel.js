@@ -176,7 +176,7 @@ export class Panel {
   }
 
   async graphwatch(args) {
-    return this.host.exec(this.tools.graphwatch, args, { timeout: 30000 });
+    return this.host.exec(...m.command(this.tools.graphwatch, args), { timeout: 30000 });
   }
 
   /** Whether the clock may start a pass: none runs, and a slow one has had its own length of rest. */
@@ -285,6 +285,9 @@ export class Panel {
     if (held?.text !== r.stdout) snapshots.set(this, (held = { text: r.stdout, data: JSON.parse(r.stdout) }));
     this.loaded = true;
     this.graphsError = "";
+    // The name the tab was opened under may be old by now.
+    const title = m.clean(held.data.graph?.title);
+    if (title && this.graphs[0]) this.graphs[0].name = title;
     // An earlier epoch asks nothing, and brings its own timeline.
     this.setItems(graph, { items: held.data.history ? [] : held.data.needs_you ?? [], at: this.host.now(), error: "" });
     if (held.data.history) timelines.set(this, { text: r.stdout, data: held.data.timeline ?? null, error: "" });
@@ -395,14 +398,18 @@ export class Panel {
     graph.slug = m.parseGraphs(r.stdout).find((g) => g.id === graph.id)?.slug ?? "";
   }
 
-  /** The dispatcher of `graph` in `dispatch status`, under whichever name it was started with, or null. */
+  /**
+   * The dispatcher of `graph` in `dispatch status`, under whichever name it was
+   * started with, or null. `mine` says it works this Lite; only then is it ours.
+   */
   liveDispatcher(stdout, graph) {
     const slug = this.graphs.find((g) => g.id === graph)?.slug;
-    for (const name of [graph, slug].filter(Boolean).map(m.word)) {
-      const server = runner.runningOn(stdout, name, `http://127.0.0.1:${this.lite.port}`);
-      if (server) return { name, server };
-    }
-    return null;
+    const base = `http://127.0.0.1:${this.lite.port}`;
+    const live = [graph, slug].filter(Boolean).map(m.word)
+      .map((name) => ({ name, server: runner.runningOn(stdout, name, base) }))
+      .filter((d) => d.server)
+      .map((d) => ({ ...d, mine: d.server === base }));
+    return live.find((d) => d.mine) ?? live[0] ?? null;
   }
 
   /** Why this plan cannot be run from here, or "". */
@@ -415,17 +422,17 @@ export class Panel {
     return runner.enforcerFit(found.split(" ")[0]) ? "" : `${need} The newest here is ${found.split(" ")[0]}.`;
   }
 
-  dispatcher(base, dir = "") {
+  dispatcher(dir = "") {
     return {
       enforcer: this.tools.enforcer.slice(this.tools.enforcer.indexOf(" ") + 1),
-      base: base || `http://127.0.0.1:${this.lite.port}`,
+      base: `http://127.0.0.1:${this.lite.port}`,
       keyFile: `${this.tools.liteHome}/token`,
       dir,
     };
   }
 
-  async dispatch(words, { base, dir, script, timeout = 30000 } = {}) {
-    return this.host.exec("sh", runner.dispatchArgs(this.dispatcher(base, dir), words, script), { timeout });
+  async dispatch(words, { dir, script, timeout = 30000 } = {}) {
+    return this.host.exec("sh", runner.dispatchArgs(this.dispatcher(dir), words, script), { timeout });
   }
 
   /** Whether a dispatcher works this plan, and what it says. Asked again every few seconds. */
@@ -442,8 +449,10 @@ export class Panel {
         return;
       }
       const live = this.liveDispatcher(all.stdout, graph);
-      const server = live?.server ?? "";
-      const name = live?.name ?? held?.name ?? m.word(graph);
+      // One on another server is named, and nothing more is done with it.
+      const server = live?.mine ? live.server : "";
+      const other = live && !live.mine ? m.clean(live.server, 200) : "";
+      const name = live?.mine ? live.name : held?.name ?? m.word(graph);
       let lines = [];
       // One that ran and ended is asked too: its last line says why.
       if (server === mine || (!server && held?.lines.length)) {
@@ -451,7 +460,7 @@ export class Panel {
         if (gen !== this.gen) return;
         lines = one.code === 0 ? runner.statusLines(one.stdout) : [m.said(one)];
       }
-      this.runs[graph] = { server, name, lines, stopping: Boolean(server && held?.stopping), at: this.host.now() };
+      this.runs[graph] = { server, other, name, lines, stopping: Boolean(server && held?.stopping), at: this.host.now() };
     } catch (e) {
       this.runs[graph] = { server: held?.server ?? "", name: held?.name, lines: [], error: String(e?.message ?? e), at: this.host.now() };
     }
@@ -490,7 +499,7 @@ export class Panel {
     const { dir, why } = this.folderOf(folder);
     return {
       graph: m.word(graph.id), workers, dir, why,
-      sentence: runner.runSentence({ name: m.planName(graph, this.graphs), workers, folder: dir }),
+      sentence: runner.runSentence({ plan: m.askedName(graph, this.graphs), workers, folder: dir }),
     };
   }
 
@@ -550,7 +559,7 @@ export class Panel {
         if (!this.lite.running || this.lite.port !== c.port) throw new Error(MOVED);
         // One may have been started elsewhere since the last look.
         const all = await this.dispatch(["status"]);
-        if (all.code === 0 && this.liveDispatcher(all.stdout, c.graph)) {
+        if (all.code === 0 && this.liveDispatcher(all.stdout, c.graph)?.mine) {
           if (this.runs[c.graph]) this.runs[c.graph].at = 0;
           throw new Error("A dispatcher is already running for this plan.");
         }
@@ -593,7 +602,7 @@ export class Panel {
   async noDispatcher(graph) {
     if (this.runBlocker()) return;
     const all = await this.dispatch(["status"]);
-    if (all.code === 0 && this.liveDispatcher(all.stdout, graph)) {
+    if (all.code === 0 && this.liveDispatcher(all.stdout, graph)?.mine) {
       if (this.runs[graph]) this.runs[graph].at = 0;
       throw new Error("A dispatcher is running for this plan. Stop it first: it would carry this epoch's attempt counts into the next.");
     }
@@ -625,11 +634,11 @@ export class Panel {
       const would = p.would ?? {};
       if (would.needs_force) throw new Error("Work is still running in this epoch. Let it finish (or cancel it) before starting a new one.");
       if (gen === this.gen && graph === this.selected) {
-        const name = m.planName(this.graphs.find((g) => g.id === graph), this.graphs);
+        const name = m.askedName(this.graphs.find((g) => g.id === graph), this.graphs);
         this.epochAsk = {
           graph, gen, epoch: Number(p.epoch), at: this.host.now(), why: "",
-          sentence: `Start epoch ${would.epoch} of “${name}”? ${would.nodes_reset} steps go back to unrun. Epoch ${p.epoch} and its runs stay as history.`,
-          lost: (would.lost ?? []).map((l) => `${l.key}: ${l.detail}`),
+          sentence: `Start epoch ${would.epoch} of ${name}? ${would.nodes_reset} steps go back to unrun. Epoch ${p.epoch} and its runs stay as history.`,
+          lost: (would.lost ?? []).map((l) => `${m.clean(l.key)}: ${m.clean(l.detail, 200)}`),
         };
       }
     } catch (e) {
@@ -702,7 +711,7 @@ export class Panel {
     this.runError = "";
     this.changed();
     try {
-      const r = await this.dispatch([run.name ?? m.word(graph)], { base: run.server, script: runner.STOP });
+      const r = await this.dispatch([run.name ?? m.word(graph)], { script: runner.STOP });
       if (r.code !== 0) this.runError = m.said(r);
       else run.stopping = true;
       run.at = 0;
@@ -899,7 +908,7 @@ export class Panel {
       if (this.stale(this.selected)) throw new Error(STALE);
       const plan = m.answerPlan(this.selected, item, button, values);
       const graph = this.graphs.find((g) => g.id === this.selected);
-      const where = `Plan “${graph ? m.planName(graph, this.graphs) : this.selected}” on ${to.name}.`;
+      const where = `Plan ${graph ? m.askedName(graph, this.graphs) : m.clean(this.selected)} on ${m.clean(to.name)}.`;
       this.confirm = {
         args: plan.args, sentence: `${where} ${plan.sentence}`,
         item: item.id, graph: this.selected, gen: this.gen, target: to.key, at: this.host.now(),

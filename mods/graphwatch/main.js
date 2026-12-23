@@ -953,9 +953,8 @@ export default class GraphWatch extends View {
     const out = [];
     if (run?.server) {
       out.push(this.note(run.stopping ? "Stopping: running workers finish, no new ones start." : "The dispatcher is running.", t.ansi3));
-      const mine = p.lite ? `http://127.0.0.1:${p.lite.port}` : "";
-      if (run.server !== mine) out.push(this.note(`Started when Lite was at ${run.server}; it cannot reach Lite there now. Stop it, then run again.`, t.blocked));
     }
+    if (run?.other) out.push(this.note(`A dispatcher for a plan of this name works ${run.other}, not this Lite. It is not stopped from here.`, t.dim));
     if (run?.lines.length) out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).children(run.lines.map((l) => div().w_full().child(l))));
     if (run?.error) out.push(this.note(run.error, t.blocked));
     if (p.runError) out.push(this.note(p.runError, t.blocked));

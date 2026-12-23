@@ -28,8 +28,8 @@ export function endpointError({ name, base, keyFile }) {
   const key = String(keyFile ?? "").trim();
   if (key && !/^(\/|~\/)/.test(key)) return "The key file must be an absolute path (or start with ~/).";
   const url = String(base).trim();
-  if (key && /^http:/i.test(url) && !/^http:\/\/(127(\.\d+){3}|localhost|\[::1\])(:\d+)?(\/|$)/i.test(url)) {
-    return "A key file needs https:// unless the server is on this computer.";
+  if (/^http:/i.test(url) && !/^http:\/\/(127(\.\d+){3}|localhost|\[::1\])(:\d+)?(\/|$)/i.test(url)) {
+    return "Use https:// unless the server is on this computer.";
   }
   return "";
 }
@@ -94,6 +94,19 @@ export function word(value) {
   return s;
 }
 
+/** Credentials graphwatch takes from the environment and would send to whatever server it is given. */
+export const AMBIENT = ["GRAPH_API_KEY", "ENFORCER_API_KEY", "GRAPH_AUTH_HELPER"];
+
+/**
+ * The program and arguments for one graphwatch run. A server named with no key
+ * file (an added endpoint) gets none of the environment's credentials, only a
+ * sign-in saved for that server.
+ */
+export function command(bin, args) {
+  if (!args.includes("--base") || args.includes("--api-key-file")) return [bin, args];
+  return ["env", [...AMBIENT.flatMap((name) => ["-u", name]), bin, ...args]];
+}
+
 export const graphsArgs = (flags) => ["graphs", "--json", ...flags];
 export const inboxArgs = (graph, flags) => ["inbox", word(graph), "--json", ...flags];
 export const showArgs = (graph, node, flags) => ["nodes", "show", word(graph), word(node), "--json", ...flags];
@@ -108,7 +121,7 @@ export const snapshotArgs = (graph, flags, { epoch = 0, all = false, opened = []
 export const timelineArgs = (graph, flags) => ["waterfall", word(graph), "--json", ...flags];
 /** What a graph tab is known by: the graph and the endpoint it was opened for. */
 export const tabKey = (t) => JSON.stringify([t.endpoint, t.base, t.keyFile, t.graph]);
-export const watchArgv = (bin, graph, flags) => [bin, "--graph", word(graph), ...flags];
+export const watchArgv = (bin, graph, flags) => command(bin, ["--graph", word(graph), ...flags]).flat();
 
 /** Text fields an item needs beyond its buttons, by the action that takes them. */
 const FIELDS = {
@@ -160,7 +173,7 @@ export function answerPlan(graph, item, button, values = {}) {
     const args = ["decide", word(graph), word(item.id), word(decision)];
     if (note) args.push(`--note=${note}`);
     const warn = free ? " The gate lists no options: unless it names which answers proceed, any answer lets the work go on." : "";
-  return { args, sentence: `Decide “${decision}” on ${item.node}?${warn}` };
+  return { args, sentence: `Decide “${clean(decision)}” on ${clean(item.node)}?${warn}` };
   }
   const args = ["resolve", word(graph), word(item.id), word(button)];
   const given = [];
@@ -168,11 +181,11 @@ export function answerPlan(graph, item, button, values = {}) {
     const value = String(values[name] ?? "").trim();
     if (!value) continue;
     args.push(`${flag}=${value}`);
-    given.push(`${flag.slice(2)} ${value}`);
+    given.push(`${flag.slice(2)} ${clean(value)}`);
   }
   if (note) args.push(`--note=${note}`);
   const extra = given.length ? ` with ${given.join(", ")}` : "";
-  return { args, sentence: `Answer “${button}”${extra} on ${item.node || "the graph"}?` };
+  return { args, sentence: `Answer “${clean(button)}”${extra} on ${clean(item.node) || "the graph"}?` };
 }
 
 /**
@@ -265,6 +278,15 @@ export function sortGraphs(graphs, counts) {
   return [...graphs].sort((a, b) => n(b) - n(a) || String(a.name).localeCompare(String(b.name)));
 }
 
+/**
+ * Text from a server made safe to show in a question: no control, direction or
+ * other invisible characters, one line, and no longer than `max`.
+ */
+export function clean(text, max = 80) {
+  const s = [...String(text ?? "").replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim()];
+  return s.length > max ? `${s.slice(0, max - 1).join("")}…` : s.join("");
+}
+
 /** A folder path as the Lite app reads it: trimmed segments, no empty ones. */
 export const cleanFolder = (path) => String(path ?? "").split("/").map((p) => p.trim()).filter(Boolean).join("/");
 
@@ -287,6 +309,9 @@ export const graphTag = (graph, graphs) => {
 
 /** The graph's label with its folder, for where the tree is not there to say it. */
 export const planName = (graph, graphs) => `${graph.folder ? `${graph.folder}/` : ""}${graphLabel(graph, graphs)}`;
+
+/** A plan as a question names it: cleaned, and with the id, which no name can imitate. */
+export const askedName = (graph, graphs) => `“${clean(planName(graph, graphs), 100)}” (${clean(graph.id)})`;
 
 /**
  * The explorer's rows, top to bottom: each folder, its folders, then its graphs,
@@ -336,7 +361,7 @@ export function totals(graphs, counts) {
 
 export const parseGraphs = (stdout) =>
   (JSON.parse(stdout) ?? []).filter((g) => !g.archived_at).map((g) => ({
-    id: g.id, slug: g.slug ?? "", name: g.name || g.slug || g.id, folder: cleanFolder(g.data?.folder),
+    id: g.id, slug: g.slug ?? "", name: clean(g.name || g.slug || g.id) || g.id, folder: cleanFolder(g.data?.folder),
   }));
 
 /**
