@@ -116,3 +116,45 @@ test("a step with nothing but the centre before it sits on the side of what wait
   const d = at.get("aside").a - at.get("end").a;
   assert.ok(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 1.3, String(d));
 });
+
+// Ten long branches, each also joined to another: the shape that used to hang to one side.
+const lattice = () => {
+  const nodes = [{ id: "r", key: "r", state: "done", layer: 0, order: 0 }], edges = [];
+  for (let layer = 1; layer <= 20; layer++) {
+    for (let i = 0; i < 10; i++) {
+      nodes.push({ id: `${layer}-${i}`, key: `s${layer}-${i}`, state: "waiting", layer, order: i });
+      for (const p of layer > 1 ? [i, (i + 3) % 10] : ["r"]) edges.push({ from: p === "r" ? "r" : `${layer - 1}-${p}`, to: `${layer}-${i}` });
+    }
+  }
+  return { nodes, edges };
+};
+
+test("mycelium fills its circle and does not hang to one side", () => {
+  const { at } = myceliumLayout(lattice(), 1600, 1000);
+  const boxes = [...at.values()];
+  const off = Math.hypot(boxes.reduce((s, b) => s + b.px - 800, 0), boxes.reduce((s, b) => s + b.py - 500, 0)) / boxes.length;
+  assert.ok(off < 20, String(off));
+});
+
+test("mycelium's links down a branch follow the radius", () => {
+  const { lines } = myceliumLayout(lattice(), 1600, 1000);
+  for (const { cross, from, segs: [[x0, y0, x1, y1]] } of lines) {
+    if (!cross && from !== "r") {
+      const turn = Math.atan2(y1 - 500, x1 - 800) - Math.atan2(y0 - 500, x0 - 800);
+      assert.ok(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) <= 0.35, from);
+    }
+  }
+});
+
+test("mycelium's names cover neither a step nor each other", () => {
+  for (const snapshot of [small(), forty(), lattice()]) {
+    const { at, size } = myceliumLayout(snapshot, 1600, 1000);
+    const named = [...at.values()].filter((b) => b.label);
+    assert.ok(named.length > 5);
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const [i, { label }] of named.entries()) {
+      assert.ok(!named.slice(i + 1).some((o) => hit(label, o.label)));
+      assert.ok(![...at.values()].some((o) => hit(label, { x: o.px - size.dot / 2, y: o.py - size.dot / 2, w: size.dot, h: size.dot })));
+    }
+  }
+});

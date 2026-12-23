@@ -169,7 +169,7 @@ not zero, and zoom where the view has it.
 | **Layers** | boxes and links, top to bottom, prerequisites above |
 | **Branch** | a line a step with coloured rails, as `git log --graph` does; it starts at the top left and only scrolls |
 | **Waterfall** | when each step was queued, worked and waiting; idle time is folded |
-| **Mycelium** | the whole plan as a circle, first steps in the middle, always fitted to the tab; above 500 steps the dots are drawn but not clickable |
+| **Mycelium** | the whole plan as a circle, first steps in the middle and a ring for each layer, each step near the one it follows; names where they fit, those that need you first; always fitted to the tab; above 500 steps the dots are drawn but not clickable |
 | **Activity** | runs starting and ending, newest first (the last 1000) |
 
 Activity is made from the run history in the plan's timeline; it is not the
