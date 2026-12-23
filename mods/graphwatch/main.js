@@ -960,9 +960,17 @@ export default class GraphWatch extends View {
     if (run?.error) out.push(this.note(run.error, t.blocked));
     const worked = Object.entries(run?.worked ?? {});
     if (worked.length) {
-      out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).child("Where steps were worked:")
-        .children(worked.slice(-5).map(([key, w]) => div().w_full().child(`${key}: ${w.cwd}${w.scratch ? " (scratch)" : ""}`)))
-        .when(worked.length > 5, (el) => el.child(div().child(`and ${worked.length - 5} more, on each step`))));
+      // Closed until asked for: the paths are long and would crowd out the drawing.
+      const open = this.workedOpen;
+      out.push(h_flex().w_full().flex_none().child(this.button("worked", `${open ? "▾" : "▸"} Where steps were worked (${worked.length})`, t, () => {
+        this.workedOpen = !this.workedOpen;
+        this.redraw = true;
+      })));
+      if (open) {
+        out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted)
+          .children(worked.slice(-5).map(([key, w]) => div().w_full().child(`${key}: ${w.cwd}${w.scratch ? " (scratch)" : ""}`)))
+          .when(worked.length > 5, (el) => el.child(div().child(`and ${worked.length - 5} more, on each step`))));
+      }
     }
     if (p.runError) out.push(this.note(p.runError, t.blocked));
     return out;
