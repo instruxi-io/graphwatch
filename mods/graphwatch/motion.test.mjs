@@ -1,18 +1,7 @@
 // node --test mods/graphwatch/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { along, layerCurve, lineCurve, chase, changedSteps, reducedMotion } from "./motion.js";
-
-test("points run evenly along an edge, from its start to its end", () => {
-  const dots = along([[0, 0, 0, 100]], layerCurve, 20);
-  assert.deepEqual(dots.map(([, y]) => Math.round(y)), [10, 30, 50, 70, 90]);
-  assert.equal(along([[0, 0, 1000, 0]], lineCurve, 10, 6).length, 6);
-});
-
-test("the light moves one dot down the edge each frame", () => {
-  for (let i = 0; i < 4; i++) assert.equal(chase(i).indexOf("●"), i);
-  assert.equal(chase(0)[1], "•");
-});
+import { changedSteps, reducedMotion } from "./motion.js";
 
 test("only steps whose state changed are marked", () => {
   const at = (...states) => ({ nodes: states.map((state, i) => ({ id: "n" + i, state })) });

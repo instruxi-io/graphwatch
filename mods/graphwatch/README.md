@@ -169,15 +169,12 @@ fill the tab.
 
 ### Motion
 
-A running step glows, its mark turns and light runs along the edges into it.
-Past 40 steps Layers and Mycelium keep only a still glow, to spare the
-processor. A step that changes state is ringed for a moment, Activity lines
-slide in and dialogs rise into place. Nothing starts out hidden, so a window in
-the background never shows a blank drawing. A plan with nothing running is
-still. If the desktop has animations turned off (GNOME) or Reduce motion on
-(macOS), nothing moves; the setting is read when the tab opens.
-
-A plan with a running step redraws the window while it is on screen.
+A running step, or one that calls for you, has a still glow. A step that changes
+state is ringed for a moment, Activity lines slide in and dialogs rise into
+place. Nothing repeats: a repeating animation redraws the whole window the whole
+time it is on screen. Nothing starts out hidden, so a window in the background
+never shows a blank drawing. If the desktop has animations turned off (GNOME) or
+Reduce motion on (macOS), nothing moves; the setting is read when the tab opens.
 
 A large plan's finished steps are drawn as one (`×10 done`). Click it, or select
 it and press Enter, to draw them; x on one of them folds them again. **Show all

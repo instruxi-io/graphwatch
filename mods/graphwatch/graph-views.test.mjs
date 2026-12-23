@@ -25,7 +25,8 @@ test("the views offered, and which need the timeline", () => {
 test("branch is a line a step, as wide as the view, with rails downward", () => {
   const plan = branchLayout(small(), 900);
   assert.equal(plan.rows.length, small().nodes.length);
-  assert.ok(plan.width <= 900 && branchLayout(small(), 300).width >= 300);
+  assert.equal(plan.width, 900);
+  assert.ok(branchLayout(small(), 300).width >= 300);
   for (const [box] of plan.rows) assert.ok(box.x === 0 && box.dot < box.text);
   for (const line of plan.lines) assert.ok(line.y2 >= line.y1);
 });
@@ -82,4 +83,36 @@ test("steps on one ring of the circle never sit on each other", () => {
       for (const b of ring.slice(i + 1)) assert.ok(Math.hypot(a.px - b.px, a.py - b.py) > plan.size.dot, `${a.node.id} ${b.node.id}`);
     }
   }
+});
+
+test("mycelium threads only go outward and turn the short way", () => {
+  const plan = myceliumLayout(forty(), 1600, 1200);
+  const stretch = plan.rings.length ? plan.rings[0].rx / plan.rings[0].r : 1;
+  const radius = (x, y) => Math.hypot((x - 800) / stretch, y - 600);
+  for (const line of plan.lines) {
+    let last = -1;
+    for (const [x0, y0, x1, y1] of line.segs) {
+      assert.ok(radius(x1, y1) >= radius(x0, y0) - 1e-6 && radius(x0, y0) >= last - 1e-6, line.to);
+      last = radius(x0, y0);
+    }
+    assert.ok(line.segs.length <= Math.ceil(Math.PI / 0.5));
+  }
+});
+
+test("a step sits by the parent on the ring before, not between two far sides", () => {
+  const n = (id, layer, order) => ({ id, key: id, state: "waiting", layer, order });
+  const nodes = [n("a", 0, 0), n("left", 1, 0), n("right", 1, 1), n("deep", 2, 0), n("end", 3, 0)];
+  const edges = [["a", "left"], ["a", "right"], ["right", "deep"], ["left", "end"], ["deep", "end"]].map(([from, to]) => ({ from, to }));
+  const { at } = myceliumLayout({ nodes, edges }, 900, 900);
+  const gap = Math.abs(Math.atan2(Math.sin(at.get("end").a - at.get("deep").a), Math.cos(at.get("end").a - at.get("deep").a)));
+  assert.ok(gap < 0.5, String(gap));
+});
+
+test("a step with nothing but the centre before it sits on the side of what waits on it", () => {
+  const n = (id, layer, order) => ({ id, key: id, state: "waiting", layer, order });
+  const nodes = [n("a", 0, 0), n("main", 1, 0), n("spare", 1, 1), n("aside", 1, 2), n("next", 2, 0), n("end", 3, 0)];
+  const edges = [["a", "main"], ["a", "spare"], ["a", "aside"], ["main", "next"], ["next", "end"], ["aside", "end"]].map(([from, to]) => ({ from, to }));
+  const { at } = myceliumLayout({ nodes, edges }, 900, 900);
+  const d = at.get("aside").a - at.get("end").a;
+  assert.ok(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 1.3, String(d));
 });

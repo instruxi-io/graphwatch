@@ -23,7 +23,7 @@ import {
   VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
 } from "./graph-views.js";
 import { button, pill, section, stepSections } from "./cards.js";
-import { along, layerCurve, lineCurve, chase, changedSteps, lineKey } from "./motion.js";
+import { changedSteps, lineKey } from "./motion.js";
 
 const dimmed = (node) => node.state === "waiting" || node.state === "not_run";
 const titled = (node) => node.title && node.title !== nodeName(node)
@@ -33,15 +33,9 @@ const SIDE = 320;
 // whatever the size of the plan. Scrolling past half of that draws again.
 const FOLLOW_MS = 80;
 const LISTED = 40;
-// Edges lit at once: enough to read, few enough to redraw cheaply.
-const MAX_FLOWS = 12;
-const CHASE_MS = 160;
-const SPIN = ["◐", "◓", "◑", "◒"];
-// A `loop` redraws the window at about 30 frames a second, which a big drawing
-// cannot afford: past this many steps only the few-times-a-second glyphs move.
+// Past this many steps a plan is not drawn larger to fill the view.
 const SMALL = 40;
-const STILL_LIVE = ["running"];
-const CALLING = ["review", "needs_review", "decide", "held", "over_cap", "failed"];
+const GLOWS = ["running", "review", "needs_review", "decide", "held", "over_cap", "failed"];
 const MAX_DOTS = 500;
 const MARK_FONT = "JetBrains Mono";
 const EDGE = {
@@ -549,30 +543,13 @@ export class PlanGraph extends View {
       .absolute().top(0).left(0).w(plan.width).h(plan.height);
   }
 
-  // Light running along the edges into running steps.
-  flows(edges, plan, color) {
-    const layer = div().absolute().top(0).left(0).w(1).h(1);
-    if (!this.moving()) return layer;
-    for (const { segs, curve } of edges.slice(0, MAX_FLOWS)) {
-      along(segs, curve).forEach(([x, y], i) => {
-        layer.child(div().absolute().left(x - 7).top(y - 7).w(14).h(14).flex().items_center().justify_center()
-          .font_family(MARK_FONT).text_size(9).text_color(color).frames(chase(i), CHASE_MS));
-      });
-    }
-    return layer;
-  }
-
-  // A soft patch of a step's colour behind it, breathing while it runs.
+  // A still patch of a step's colour behind it, where it runs or calls for
+  // someone. Nothing here repeats: each tick would redraw the whole window.
   halo(id, state, x, y, w, h, color, round) {
-    const live = STILL_LIVE.includes(state);
-    if (!live && !CALLING.includes(state)) return [];
-    const glow = (spread, rest, low, high) => {
-      const el = div().id(`halo-${spread}-${id}`).absolute().left(x - spread).top(y - spread)
-        .w(w + 2 * spread).h(h + 2 * spread).rounded(round + spread).bg(color).opacity(rest);
-      if (live && this.breathes()) el.loop("opacity", { from: low, to: high, period: 1800 });
-      return el;
-    };
-    return [glow(9, 0.07, 0.02, 0.13), glow(4, 0.12, 0.05, 0.24)];
+    if (!GLOWS.includes(state)) return [];
+    const glow = (spread, opacity) => div().id(`halo-${spread}-${id}`).absolute().left(x - spread).top(y - spread)
+      .w(w + 2 * spread).h(h + 2 * spread).rounded(round + spread).bg(color).opacity(opacity);
+    return [glow(9, 0.07), glow(4, 0.14)];
   }
 
   // A ring that fades from a step whose state has just changed.
@@ -583,26 +560,9 @@ export class PlanGraph extends View {
       .opacity(flash.fading ? 0 : 1).transition("opacity", { duration: 1300, easing: "ease-out" })];
   }
 
-  breathes() {
-    return !this.still && (this.snapshot?.nodes?.length ?? 0) <= SMALL;
-  }
-
-  // Whether dots run and marks turn: each tick redraws the whole window, so a big
-  // plan in Layers or Mycelium only glows.
-  moving() {
-    return !this.still && (this.breathes() || (this.mode !== "layers" && this.mode !== "mycelium"));
-  }
-
-  // The mark of a running step turns.
-  spin(mark) {
-    if (this.moving()) mark.frames(SPIN, 240);
-    return mark;
-  }
-
   mark(node, size, color) {
-    const mark = div().font_family(MARK_FONT).text_size(size).text_color(color)
+    return div().font_family(MARK_FONT).text_size(size).text_color(color)
       .child(node.folded ? FOLDED_MARK : stateLook(node.state).mark);
-    return node.state === "running" && !node.folded ? this.spin(mark) : mark;
   }
 
   branch(content, plan, near, t, light) {
@@ -611,7 +571,8 @@ export class PlanGraph extends View {
       const list = near.lines.filter((l) => l.color === c);
       if (list.length) content.child(this.stroke(plan, list, onTheme(LANE_COLORS[c], light), 2));
     }
-    const running = near.lines.filter((l) => l.to && plan.at.get(l.to)?.node.state === "running");
+    // A wide pane also says what each step waits on.
+    const room = plan.width - (near.rows[0]?.text ?? 0);
     for (const box of near.rows) {
       const { node } = box;
       const look = stateLook(node.folded ? "done" : node.state);
@@ -623,6 +584,7 @@ export class PlanGraph extends View {
         .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
         .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`);
       if (selected) row.bg(t.selected);
+      if (box.row % 2) row.child(div().absolute().left(4).top(1).w(plan.width - 8).h(box.h - 2).rounded(6).bg(t.raised).opacity(0.45));
       const r = Math.round(9 * z), mid = box.h / 2;
       const state = node.folded ? "done" : node.state;
       row.children(this.halo(node.id, state, box.dot - r, mid - r, 2 * r, 2 * r, color, r))
@@ -631,15 +593,21 @@ export class PlanGraph extends View {
           .border(1).border_color(dimmed(node) ? t.border : color).flex().items_center().justify_center()
           .child(this.mark(node, Math.max(8, 11 * z), color)));
       const words = h_flex().absolute().left(box.text).top(0).h(box.h).w(Math.max(1, plan.width - box.text - 10))
-        .gap(8).items_center()
-        .child(div().min_w(0).truncate().font_semibold().text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)))
-        .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(node.title && node.title !== nodeName(node) ? node.title : ""))
-        .child(div().flex_shrink_0().px(8).rounded(9).border(1).border_color(dimmed(node) ? t.border : color)
-          .text_size(Math.max(8, 10.5 * z)).text_color(color).child(node.folded ? "done, folded" : look.label));
+        .gap(12).items_center()
+        .child(div().flex_shrink_0().w(Math.min(220, Math.max(90, room * 0.3))).truncate().font_semibold()
+          .text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)))
+        .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(node.title && node.title !== nodeName(node) ? node.title : ""));
+      const needs = plan.needs.get(node.id) ?? [];
+      if (room >= 700) {
+        words.child(div().min_w(0).flex_1().truncate().text_color(t.muted)
+          .child(needs.length ? `after ${needs.map(nodeName).join(", ")}` : ""));
+      }
+      words.child(h_flex().flex_shrink_0().w(120).justify_end()
+        .child(div().px(8).rounded(9).border(1).border_color(dimmed(node) ? t.border : color)
+          .text_size(Math.max(8, 10.5 * z)).text_color(color).child(node.folded ? "done, folded" : look.label)));
       if (box.hidden) words.child(div().flex_shrink_0().text_color(t.dim).child(`+${box.hidden} not drawn`));
       content.child(row.child(words));
     }
-    content.child(this.flows(running.map((l) => ({ segs: l.segs, curve: lineCurve })), plan, onTheme(EDGE.feeding.color, light)));
   }
 
   // Past MAX_DOTS the steps are painted rather than built, one path a colour: the
@@ -651,8 +619,6 @@ export class PlanGraph extends View {
       const list = near.lines.filter((l) => l.kind === kind);
       if (list.length) content.child(this.stroke(plan, list, light ? look.light : look.color, look.width, look.dash));
     }
-    content.child(this.flows(near.lines.filter((l) => l.kind === "feeding").map((l) => ({ segs: l.segs, curve: lineCurve })),
-      plan, onTheme(EDGE.feeding.color, light)));
     const mine = near.lines.filter((l) => l.from === this.selected || l.to === this.selected);
     if (mine.length) content.child(this.stroke(plan, mine, t.accent, 2.5));
     let boxes = near.rows;
@@ -770,8 +736,19 @@ export class PlanGraph extends View {
         .child(div().flex_shrink_0().w(128).font_family(MARK_FONT).text_color(t.dim).child(clock(entry.when)))
         .child(div().flex_shrink_0().w(12).h(12).rounded(6).bg(color).border(2).border_color(t.surface))
         .child(div().flex_shrink_0().w(180).truncate().font_semibold().child(entry.key))
-        .child(div().min_w(0).truncate().text_color(t.muted)
+        .child(div().flex_shrink_0().w(260).truncate().text_color(t.muted)
           .child(older ? `${entry.what} (${plan.older} older lines not shown)` : entry.what));
+      // The rest of a wide pane: what the step is, and where it stands now.
+      const node = entry.target;
+      if (node && plan.width >= 900) {
+        const state = stateLook(node.folded ? "done" : node.state);
+        const tone = onTheme(state.color, light);
+        body.child(div().min_w(0).flex_1().truncate().text_color(t.dim)
+          .child(node.title && node.title !== nodeName(node) ? node.title : ""))
+          .child(h_flex().flex_shrink_0().w(120).justify_end()
+            .child(div().px(8).rounded(9).border(1).border_color(dimmed(node) ? t.border : tone)
+              .text_size(10.5).text_color(tone).child(node.folded ? "done, folded" : state.label)));
+      }
       content.child(row.child(body));
     }
   }
@@ -807,8 +784,6 @@ export class PlanGraph extends View {
     }
     const mine = near.filter((e) => e.from === this.selected || e.to === this.selected);
     if (mine.length) layer.child(paint(mine, t.accent, 2.5));
-    layer.child(this.flows(near.filter((e) => e.kind === "feeding").map((e) => ({ segs: e.segs, curve: layerCurve })),
-      plan, onTheme(EDGE.feeding.color, light)));
     return layer;
   }
 

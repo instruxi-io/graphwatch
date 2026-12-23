@@ -44,7 +44,7 @@ const inOrder = (nodes) => [...nodes].sort((a, b) =>
   (a.layer ?? 0) - (b.layer ?? 0) || (a.order ?? 0) - (b.order ?? 0) || String(a.id).localeCompare(String(b.id)));
 
 // ---- Branch: one step to a line, rails to what waits on it, as `git log --graph`.
-// Anchored top-left and as wide as the view, so it only ever scrolls down.
+// Anchored top-left and the whole width of the view, so it only ever scrolls down.
 
 export function branchLayout(snapshot, width = 0, zoom = 1) {
   const { needs, unblocks } = links(snapshot);
@@ -92,8 +92,7 @@ export function branchLayout(snapshot, width = 0, zoom = 1) {
     return col;
   });
   const text = pad + used * lane + 10;
-  // No wider than a line reads well: the state word stays near its step.
-  const canvas = Math.min(Math.max(width, text + 160), text + 900);
+  const canvas = Math.max(width, text + 160);
   const rows = [], at = new Map();
   lines.forEach((node, row) => {
     const hidden = (waitsOn.get(node.id) ?? []).filter((r) => r.lane < 0).length;
@@ -128,6 +127,8 @@ export function seed(id) {
 
 const TWO_PI = 2 * Math.PI;
 const turn = (a) => a - TWO_PI * Math.floor(a / TWO_PI);
+// The widest angle one curve of a thread covers.
+const BEND = 0.5;
 const RING = 96, ROOM = 84, MAX_GROWN = 2.4, MAX_STRETCH = 1.8;
 const BOX = { w: 92, h: 46, dot: 26 };
 // Below this scale there is no room for words.
@@ -152,6 +153,9 @@ export function myceliumLayout(snapshot, width = 800, height = 600) {
   const { needs, unblocks, edges } = links(snapshot);
   const byLayer = new Map();
   for (const n of inOrder(snapshot?.nodes ?? [])) push(byLayer, n.layer ?? 0, n);
+  // Placed in rounds. A step on the centre's own ring is free to sit anywhere, so a
+  // later round gives it the side of what waits on it.
+  const place = (before) => {
   const placed = new Map(), rings = [];
   let radius = 0;
   [...byLayer.keys()].sort((a, b) => a - b).forEach((layer, d) => {
@@ -160,20 +164,36 @@ export function myceliumLayout(snapshot, width = 800, height = 600) {
     radius = d === 0 ? fits : Math.max(radius + RING, fits);
     const list = nodes.map((node, i) => {
       if (d === 0) return { node, a: (TWO_PI * i) / nodes.length, r: radius };
+      // Towards the nearest ring it waits on: averaging every parent puts a step
+      // between two far sides, a long thread away from both.
+      const parents = needs.get(node.id) ?? [];
+      const near = Math.max(...parents.map((p) => p.layer ?? 0));
       let sx = 0, sy = 0;
-      for (const p of needs.get(node.id) ?? []) {
+      for (const p of parents.filter((p) => (p.layer ?? 0) === near)) {
         const from = placed.get(p.id);
         // One at the very centre points nowhere.
         if (from && from.r) { sx += Math.cos(from.a); sy += Math.sin(from.a); }
       }
+      if (!sx && !sy && before) {
+        for (const c of unblocks.get(node.id) ?? []) {
+          const to = before.get(c.id);
+          if (to && to.r) { sx += Math.cos(to.a); sy += Math.sin(to.a); }
+        }
+      }
       // With nothing to lean towards, the ring is shared out all the way round.
       if (!sx && !sy) return { node, a: turn((TWO_PI * i) / nodes.length + seed(String(node.id)) * 0.2), r: radius };
-      return { node, a: turn(Math.atan2(sy, sx) + seed(String(node.id)) * 0.45), r: radius };
+      return { node, a: turn(Math.atan2(sy, sx) + seed(String(node.id)) * 0.2), r: radius };
     });
     if (d > 0) relax(list, ROOM / Math.max(radius, 1));
     for (const s of list) placed.set(s.node.id, s);
     rings.push(list);
   });
+  return { placed, rings, radius };
+  };
+  // Each round starts from where the last one put things, until they agree.
+  let laid = place();
+  for (let i = 0; i < 2; i++) laid = place(laid.placed);
+  const { rings, radius } = laid;
   // Fitted: the outer ring and its words fill the view, whatever its size. A
   // small plan is not blown up past a point.
   const scale = Math.min(MAX_GROWN, width / (2 * radius + BOX.w + 16), height / (2 * radius + 2 * BOX.h + 16));
@@ -192,12 +212,25 @@ export function myceliumLayout(snapshot, width = 800, height = 600) {
       return box;
     })
     .sort((a, b) => a.x - b.x || a.y - b.y));
-  // Each thread leaves its parent outward and arrives at its child from inside.
+  // Each thread runs outward only, turning the short way round as it goes, so it
+  // follows the rings and never loops back on itself.
   const paths = edges.map(({ from, to }) => {
     const p = at.get(from.id), c = at.get(to.id);
-    const mid = (p.r + c.r) / 2;
-    const seg = [p.px, p.py, c.px, c.py, ...point(p.r ? p.a : c.a, mid), ...point(c.a, mid)];
-    return { kind: edgeKind(from, to), from: from.id, to: to.id, segs: [seg] };
+    // One at the very centre points nowhere: its thread leaves straight.
+    const a0 = p.r ? p.a : c.a, sweep = turn(c.a - a0 + Math.PI) - Math.PI;
+    const along = (u) => point(a0 + sweep * u * u * (3 - 2 * u), p.r + (c.r - p.r) * u);
+    const slope = (u) => {
+      const h = 1e-4, from = along(u - h), to = along(u + h);
+      return [(to[0] - from[0]) / (2 * h), (to[1] - from[1]) / (2 * h)];
+    };
+    const n = Math.max(1, Math.ceil(Math.abs(sweep) / BEND));
+    const segs = Array.from({ length: n }, (_, i) => {
+      const u = i / n, w = (i + 1) / n, k = 1 / (3 * n);
+      const [x0, y0] = i ? along(u) : [p.px, p.py], [x1, y1] = i + 1 < n ? along(w) : [c.px, c.py];
+      const d0 = slope(u), d1 = slope(w);
+      return [x0, y0, x1, y1, x0 + d0[0] * k, y0 + d0[1] * k, x1 - d1[0] * k, y1 - d1[1] * k];
+    });
+    return { kind: edgeKind(from, to), from: from.id, to: to.id, segs };
   });
   // A faint circle for each ring, so the whole of it reads as one, however the
   // steps fall on it. Four curves make a circle.
