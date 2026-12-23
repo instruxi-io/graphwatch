@@ -57,5 +57,9 @@ export function stepSections(t, info) {
     out.push(section(t, "History", runs.slice(-8).reverse().map((r) =>
       line(`attempt ${r.attempt} · ${r.status}${text(r.data?.runner) ? ` · ${text(r.data.runner)}` : ""}`)), runs.length));
   }
+  if (info.where) {
+    out.push(section(t, "Worked in", [line(info.where.cwd, t.foreground),
+      ...(info.where.scratch ? [line("A scratch folder: no checkout of a repo was used for this step.")] : [])]));
+  }
   return out;
 }
