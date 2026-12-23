@@ -231,10 +231,13 @@ and the dispatcher's shell the path of Lite's key file. When one of them is
 started, Lite's address is the port in a `run.json` whose own process holds that
 port (checked on Linux; macOS cannot tell) and answers with its instance id.
 
-**That check is made at the start only.** A **Terminal view** and a dispatcher
-keep running with that port and key. If Lite stops and another user of this
-computer then listens on the same port, they send that program Lite's key.
-Close terminal views and stop dispatchers before you stop Lite.
+**For a dispatcher that check is made at the start only.** It keeps running
+with that port and key. If Lite stops and another user of this computer then
+listens on the same port, it sends that program Lite's key, so stop dispatchers
+before you stop Lite. `graphwatch` v0.31.0 and newer (the **Terminal view**)
+checks every connection before it sends Lite's key; on macOS and Windows that
+check is weaker, see
+[Server and credentials](../../README.md#server-and-credentials).
 
 An endpoint you add needs `https://` unless it is on this computer; one saved
 earlier with `http://` to another machine is no longer listed. A key file of
