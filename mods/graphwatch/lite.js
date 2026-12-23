@@ -89,9 +89,9 @@ export async function probeLite(host, liteHome) {
   // A port that accepts and never answers must not hold the panel up.
   const health = await Promise.race([host.health(info.port), host.sleep(HEALTH_MS).then(() => null)]);
   if (!health) return stopped(`Nothing answers on Graph Watch Lite's port ${info.port}.`);
-  // With an instance id on both sides the answer ties itself to run.json;
-  // without one, the process run.json names must be what holds the port.
-  const same = info.instance ? health.instance === info.instance : proc !== "other";
+  // The process run.json names must be what holds the port (where that can be
+  // told: Linux), and an instance id in run.json must be the one that answers.
+  const same = proc !== "other" && (!info.instance || health.instance === info.instance);
   if (!same) return stopped(`Port ${info.port} is held by another program, not the Lite that wrote run.json.`);
   return { running: true, port: info.port, reason: "" };
 }

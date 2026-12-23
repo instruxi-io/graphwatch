@@ -40,20 +40,28 @@ export const MAKE = `mkdir -p -- "$1"`;
 // $1 is missing where $2 is a folder: the path was most likely meant to start with ~.
 export const UNDER_HOME = `[ ! -e "$1" ] && [ -d "$2" ]`;
 
-/** The sh arguments for one dispatcher command. */
-export const dispatchArgs = ({ enforcer, base, keyFile, dir = "" }, words, script = DISPATCH) =>
-  ["-c", script, "sh", enforcer, base, keyFile, dir, ...words];
+/** The sh arguments for one dispatcher command. Lite's key file is named beside Lite's own address only. */
+export function dispatchArgs({ enforcer, base, keyFile, dir = "" }, words, script = DISPATCH) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new Error(`Lite's key is not handed to a dispatcher for ${base}.`);
+  return ["-c", script, "sh", enforcer, base, keyFile, dir, ...words];
+}
 
 export const startWords = (graph, workers, dir) =>
   [graph, "--workers", String(workers), "--attend", ...(dir ? ["--repo-root", dir] : [])];
 
-/** The server a live dispatcher of `graph` works on, from `dispatch status` with no graph, else "". */
+/**
+ * The server a live dispatcher of `graph` works on, from `dispatch status` with
+ * no graph, else "". One on `base` is preferred to one of the same name elsewhere.
+ */
 export function runningOn(stdout, graph, base) {
+  let other = "";
   for (const line of String(stdout).split("\n")) {
     const m = /^running: (\S+)(?: on (\S+))?/.exec(line);
-    if (m && m[1] === graph) return m[2] ?? base;
+    if (!m || m[1] !== graph) continue;
+    if ((m[2] ?? base) === base) return base;
+    other ||= m[2];
   }
-  return "";
+  return other;
 }
 
 /** The part of `dispatch status <graph>` worth a panel: not the commands it prints for a terminal. */
@@ -68,8 +76,8 @@ export function statusLines(stdout) {
   return out.slice(0, 14).map((l) => (l.length > 200 ? `${l.slice(0, 199)}…` : l));
 }
 
-export function runSentence({ name, workers, folder }) {
-  return `Start real workers for plan “${name}” on Lite on this computer? This runs up to ${workers} model worker${workers === 1 ? "" : "s"}`
+export function runSentence({ plan, workers, folder }) {
+  return `Start real workers for plan ${plan} on Lite on this computer? This runs up to ${workers} model worker${workers === 1 ? "" : "s"}`
     + ` through \`enforcer dispatch\`, which costs real money until the plan finishes or you stop it.`
     + ` They run commands and change files under ${folder ? `${folder} (created if it does not exist)` : "the folder you choose"}, and may push branches and open pull requests.`;
 }

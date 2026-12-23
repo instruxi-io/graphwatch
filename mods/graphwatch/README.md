@@ -110,7 +110,10 @@ needs you.
 The same Run, Stop and status are in the header of a plan's graph tab. There is
 none of them while an earlier epoch is shown; **Go to current** returns. A dispatcher already running for
 the plan, started here or in a terminal (by id or slug), is shown with **Stop**,
-also after the tab is reopened, and no second one is started. Only a click starts
+also after the tab is reopened, and no second one is started. Only a dispatcher
+working this Lite (`http://127.0.0.1:` and its port) is stopped from here. One
+for a plan of the same name on another server, or on a port Lite had before, is
+named and left alone; stop it from a terminal. Only a click starts
 a run; no key does. There is no palette entry for it, as a palette entry cannot
 tell which plan is on screen.
 
@@ -213,16 +216,26 @@ the tab says so and reads nothing.
 | Hosted | nothing: graphwatch's own default server and sign-in |
 | One you add | your base URL, and your key file if you name one |
 
-The mod never reads a key (see **Run** for the dispatcher). It hands graphwatch the file's path, and Lite's key
-file only goes to `127.0.0.1` on the port Lite is running on. A key file is not
-accepted for an `http://` server on another machine.
+The mod never reads a key (see **Run** for the dispatcher). It hands graphwatch
+and the dispatcher's shell the path of Lite's key file. When one of them is
+started, Lite's address is the port in a `run.json` whose own process holds that
+port (checked on Linux; macOS cannot tell) and answers with its instance id.
 
-graphwatch's own environment variables still apply to what the mod runs, if the
-app was started with them. With no key file, `ENFORCER_API_KEY`,
-`GRAPH_AUTH_HELPER`, `GRAPH_API_KEY` or a saved sign-in is used under
-[graphwatch's rules](../../README.md#auth), which can send that credential to a
-server you added. **Hosted** follows `GRAPH_BASE_URL` and `ENFORCER_BASE_URL`,
-so check them if it shows something you did not expect.
+**That check is made at the start only.** A **Terminal view** and a dispatcher
+keep running with that port and key. If Lite stops and another user of this
+computer then listens on the same port, they send that program Lite's key.
+Close terminal views and stop dispatchers before you stop Lite.
+
+An endpoint you add needs `https://` unless it is on this computer; one saved
+earlier with `http://` to another machine is no longer listed. A key file of
+Lite's is only accepted for the port Lite is running on.
+
+With no key file, an endpoint you add is run without `GRAPH_API_KEY`,
+`ENFORCER_API_KEY` and `GRAPH_AUTH_HELPER`, so it gets only a sign-in saved for
+that server: `graphwatch login --base <url>` keeps one per server, and the
+Enforcer plugin's is [sent only to its own](../../README.md#auth). **Hosted**
+keeps your environment: it follows `GRAPH_BASE_URL` and `ENFORCER_BASE_URL` and
+uses those variables, so check them if it shows something you did not expect.
 
 ## Start Lite
 
@@ -243,9 +256,10 @@ if the panel says it cannot find it.
 
 Linux and macOS; Windows is not supported. A `graphwatch` whose `snapshot` has
 no `--open` or `--epoch` cannot open a folded group or draw an earlier epoch. Tested with Herdr app 0.1.21 on
-Linux, against Graph Watch Lite. **Run** was tried with a stand-in dispatcher,
-not with real workers. The hosted service, macOS and a desktop
-launcher start have not been tried.
+Linux, against Graph Watch Lite, and for reading against the hosted service.
+**Run** was tried with a stand-in dispatcher, not with real workers. Answering
+and **Terminal view** on the hosted service, plan folders there, a server you
+add, macOS and a desktop launcher start have not been tried.
 
 ## Develop
 

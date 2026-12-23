@@ -136,6 +136,8 @@ test("Lite is running only when run.json's own process answers its port", async 
   assert.equal(await running({ health: null }), false);
   assert.equal(await running({ run: null }), false);
   assert.equal(await running({ run: { pid: 1, port: 7717, instance: "a" }, health: { status: "ok", instance: "b" }, proc: "holds" }), false);
+  // The right instance id does not make up for another program holding the port.
+  assert.equal(await running({ run: { pid: 1, port: 7717, instance: "a" }, health: { status: "ok", instance: "a" }, proc: "other" }), false);
 });
 
 test("Start Lite starts one core with --home, and a running one is used as it is", async () => {
@@ -333,7 +335,7 @@ test("a graph tab reads one snapshot a pass and answers through the same confirm
   assert.deepEqual(calls[0].slice(0, 3), ["snapshot", "g2", "--json"]);
   assert.equal(panel.snapshot().data.nodes.length, 1);
   panel.ask(panel.counts.g2.items[0], "ship", {});
-  assert.match(panel.confirm.sentence, /Plan “B” on Lite/);
+  assert.match(panel.confirm.sentence, /Plan “B” \(g2\) on Lite/);
   await panel.answer();
   assert.ok(!calls.some((a) => a[0] === "decide"), "a second click at once is not taken");
   world.run = { pid: 10, port: 9999 };
@@ -506,4 +508,21 @@ test("Open goes to the tab already showing that graph", async () => {
   assert.equal((await made.panel.draw(spaces, [])).name, "tab.new", "its pane is gone");
   spaces[0].tabs[1].name = "something else";
   assert.equal((await made.panel.draw(spaces, panes)).name, "tab.new", "renamed, or another graph's");
+});
+
+test("a folded group is not asked after as a step", async () => {
+  const { panel, calls } = graphTab();
+  await panel.showStep("group:n1");
+  assert.equal(panel.wantsStep, "");
+  assert.equal(calls.filter((a) => a[0] === "nodes" && a[1] === "show").length, 0);
+});
+
+test("a graph tab asks about its plan by the name last read, not the one it was opened under", async () => {
+  const { panel } = graphTab();
+  await panel.tick();
+  assert.equal(panel.graphs[0].name, "B");
+  panel.host.exec = ((exec) => async (cmd, args, o) => (args[0] === "snapshot"
+    ? ok(JSON.stringify({ graph: { id: "g2", title: "Renamed\u202e" }, nodes: [], needs_you: [] })) : exec(cmd, args, o)))(panel.host.exec);
+  await panel.tick();
+  assert.equal(panel.graphs[0].name, "Renamed");
 });

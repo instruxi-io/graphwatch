@@ -17,13 +17,15 @@ no plans of its own and there is no demo:
 
 - **Graph Watch Lite**, the local server it works best with, has **no public
   download**.
-- **Hosted** needs an account and `graphwatch login`. This mod has never been
-  tried against the hosted service or a server you add yourself.
+- **Hosted** needs an account and `graphwatch login`. Only reading has been
+  tried there: the plan list, what needs you, plan and step details, the five
+  views and earlier epochs. Answering, **Terminal view**, plan folders and a
+  server you add yourself have not been tried.
 - `graphwatch --demo` draws a demo in the terminal. It does not feed this mod.
 
 With nothing else installed the panel only says what is missing.
 
-**It runs programs**: `sh`, `graphwatch`, `gwlite`, `enforcer`, `hc`, and
+**It runs programs**: `sh`, `env`, `graphwatch`, `gwlite`, `enforcer`, `hc`, and
 `gsettings` or `defaults` (to learn whether you turned animations off).
 
 **It reads files outside its folder**: Lite's `run.json`, and the version in the
@@ -118,8 +120,8 @@ publishes none. What it shows is each step's state, above.
 - **+ New** (Lite): describe a plan and Lite's planner drafts it for you to
   accept, or import a JSON plan document. Neither runs it.
 - **Run…** (Lite only) asks for 1–3 workers and a folder (no default), states the
-  cost, and starts `enforcer dispatch`. **Stop** starts no new workers; running
-  ones finish their step.
+  cost, and starts `enforcer dispatch`. **Stop** (for dispatchers on this
+  Lite only) starts no new workers; running ones finish their step.
 - **New epoch…** (Lite only) shows what would be reset, then runs the plan's
   steps again, keeping earlier runs as history. Earlier epochs are read-only.
 - **Start Lite** appears when `gwlite` is installed but not running.
@@ -152,12 +154,14 @@ mod: "graphwatch"}`. No layout, keys file or art.
 
 - All plan data comes from `graphwatch --json`. The mod never reads a key; the
   shell that starts **Run** reads Lite's key file and passes it on.
-- Lite's key goes only to `127.0.0.1` on the port in a live `run.json`. A key
-  file is refused for an `http://` server on another machine. With no key file,
-  `graphwatch`'s environment variables and saved sign-in apply, and can reach a
-  server you added.
-- On **Hosted** without a sign-in the panel shows `graphwatch`'s "no credential
-  found" text, cut off after a few lines. Run `graphwatch login` once.
+- Lite's key is given to programs for `127.0.0.1` on the port in a live
+  `run.json`, checked when they start. A **Terminal view** or dispatcher still
+  running after Lite stops would send the key to whoever then holds that port.
+- A server you add needs `https://` unless it is on this computer. With no key
+  file it gets no key from your environment, only a sign-in saved for it.
+  **Hosted** uses your environment and sign-in.
+- On **Hosted** without a sign-in the panel only says to run `graphwatch login`.
+  Do that once, in a terminal.
 - A repeating animation redraws the whole window the whole time it is on screen.
   Do not add one. Never start a drawing at zero opacity: a window in the
   background may not advance it.

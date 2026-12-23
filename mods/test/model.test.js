@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -149,10 +150,10 @@ test("Lite's key is guarded however its path is spelled, and only 127.0.0.1 gets
   }
 });
 
-test("a key file is not sent over plain http to another machine", () => {
+test("another machine needs https, key file or not", () => {
   for (const base of ["http://gw.example.com", "http://10.0.0.5:7717", "http://127.0.0.1.example.com"]) {
     assert.match(m.endpointError({ name: "a", base, keyFile: "/k" }), /https/, base);
-    assert.equal(m.endpointError({ name: "a", base }), "", base);
+    assert.match(m.endpointError({ name: "a", base }), /https/, base);
   }
   for (const base of ["http://127.0.0.1:1", "http://localhost/api", "http://[::1]:2", "https://gw.example.com"]) {
     assert.equal(m.endpointError({ name: "a", base, keyFile: "/k" }), "", base);
@@ -244,4 +245,35 @@ test("needs-you items with no drawn step are listed anyway", () => {
   const tied = (s, n) => s.needs_you.filter((i) => i.id === n.id);
   assert.deepEqual(m.looseItems({ nodes: [{ id: "n1" }], needs_you: items }, tied), [items[1]]);
   assert.deepEqual(m.looseItems({ needs_you: items }, tied), items);
+});
+
+test("no credential is said as what to do, not as graphwatch's list cut off", () => {
+  const r = { code: 1, stdout: "", stderr: "graphwatch: no credential found. Looked, in order, at:\n  1. --api-key-file\n  2. GRAPH_AUTH_HELPER\n" };
+  assert.equal(m.said(r), "Not signed in. Run `graphwatch login` in a terminal.");
+  assert.equal(m.said(r, "https://gw.example.com"), "Not signed in. Run `graphwatch login --base https://gw.example.com` in a terminal.");
+});
+
+test("a shared name is told apart by the end of its slug", () => {
+  const all = [{ id: "1", name: "n", slug: "kitchen-loop-1790701747" }, { id: "2", name: "n", slug: "b" }, { id: "3", name: "m", slug: "c" }];
+  assert.deepEqual(all.map((g) => m.graphTag(g, all)), ["…701747", "b", ""]);
+});
+
+test("an added endpoint with no key file is run without the environment's credentials", () => {
+  const unset = ["-u", "GRAPH_API_KEY", "-u", "ENFORCER_API_KEY", "-u", "GRAPH_AUTH_HELPER"];
+  assert.deepEqual(m.command("gw", ["graphs", "--base", "https://a.example"]), ["env", [...unset, "gw", "graphs", "--base", "https://a.example"]]);
+  assert.deepEqual(m.command("gw", ["graphs"]), ["gw", ["graphs"]]); // Hosted follows the environment
+  assert.deepEqual(m.command("gw", ["graphs", "--base", "b", "--api-key-file", "/k"])[0], "gw");
+  assert.deepEqual(m.watchArgv("gw", "g1", ["--base", "https://a.example"]), ["env", ...unset, "gw", "--graph", "g1", "--base", "https://a.example"]);
+  // Run for real, with dummy values: nothing of them reaches the program.
+  const [cmd, args] = m.command("/bin/sh", ["-c", 'printf "[%s]" "$GRAPH_API_KEY$ENFORCER_API_KEY$GRAPH_AUTH_HELPER"', "--base"]);
+  const env = { PATH: process.env.PATH, GRAPH_API_KEY: "dummy-a", ENFORCER_API_KEY: "dummy-b", GRAPH_AUTH_HELPER: "dummy-c" };
+  assert.equal(execFileSync(cmd, args, { env }).toString(), "[]");
+});
+
+test("a name from the server cannot reorder or flood a question", () => {
+  assert.equal(m.clean("safe\u202egnp.exe\u2066\u200b\u0007\n next"), "safegnp.exe next");
+  assert.equal([...m.clean("x".repeat(500))].length, 80);
+  const [graph] = m.parseGraphs(JSON.stringify([{ id: "g-1", name: "A\u202eB\u0000" }]));
+  assert.equal(graph.name, "AB");
+  assert.equal(m.askedName(graph, [graph]), "“AB” (g-1)");
 });

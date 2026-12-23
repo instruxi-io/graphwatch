@@ -11,7 +11,7 @@ import {
 } from "herdr";
 import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
-import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
+import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, graphTag, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { reducedMotion } from "./motion.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
@@ -707,7 +707,8 @@ export default class GraphWatch extends View {
           return p.select(g.id);
         }))
         .child(div().w(10).flex_none())
-        .child(name(graphLabel(g, p.graphs)))
+        .child(name(g.name))
+        .when(Boolean(graphTag(g, p.graphs)), (x) => x.child(div().flex_none().text_color(t.dim).child(graphTag(g, p.graphs))))
         .when(Boolean(r.where), (x) => x.child(div().flex_none().text_color(t.dim).child(r.where)));
       if (c?.error) el.child(div().flex_none().text_color(t.blocked).child("?"));
       else el.child(n === undefined ? div().flex_none().text_color(t.dim).child("…") : count(n));
@@ -952,9 +953,8 @@ export default class GraphWatch extends View {
     const out = [];
     if (run?.server) {
       out.push(this.note(run.stopping ? "Stopping: running workers finish, no new ones start." : "The dispatcher is running.", t.ansi3));
-      const mine = p.lite ? `http://127.0.0.1:${p.lite.port}` : "";
-      if (run.server !== mine) out.push(this.note(`Started when Lite was at ${run.server}; it cannot reach Lite there now. Stop it, then run again.`, t.blocked));
     }
+    if (run?.other) out.push(this.note(`A dispatcher for a plan of this name works ${run.other}, not this Lite. It is not stopped from here.`, t.dim));
     if (run?.lines.length) out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).children(run.lines.map((l) => div().w_full().child(l))));
     if (run?.error) out.push(this.note(run.error, t.blocked));
     if (p.runError) out.push(this.note(p.runError, t.blocked));

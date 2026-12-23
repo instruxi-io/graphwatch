@@ -115,14 +115,35 @@ test("a cancelled, moved or refused run", async () => {
   assert.doesNotMatch(panel.runError, /a: fine/);
 });
 
-test("a live dispatcher is shown, and stopped where it runs", async () => {
-  const { world, panel } = machine({ running: "running: g1 on http://127.0.0.1:7000   (x)\n" });
+test("a live dispatcher on this Lite is shown and stopped", async () => {
+  const { world, panel } = machine({ running: "running: g1   (x)\n" });
   await panel.tick();
-  assert.equal(panel.runs.g1.server, "http://127.0.0.1:7000");
+  assert.equal(panel.runs.g1.server, "http://127.0.0.1:7717");
   await panel.stopRun();
   const stop = world.dispatched.find((d) => d.words[0] === "g1" && d.words.length === 1);
-  assert.equal(stop.base, "http://127.0.0.1:7000");
+  assert.equal(stop.base, "http://127.0.0.1:7717");
   assert.equal(panel.runs.g1.stopping, true);
+});
+
+test("another server's dispatcher of the same name is only named, and never gets Lite's key file", async () => {
+  for (const foreign of ["https://gw.example.com", "http://127.0.0.1:7000"]) {
+    const { world, panel, starts } = machine({ running: `running: g1 on ${foreign}   (x)\n` });
+    await panel.tick();
+    assert.equal(panel.runs.g1.server, "");
+    assert.equal(panel.runs.g1.other, foreign);
+    await panel.stopRun();
+    assert.equal(world.dispatched.some((d) => d.words.length === 1 && d.words[0] === "g1"), false);
+    // It does not stand in the way of one for this Lite either.
+    panel.askRun(1, "~/code");
+    world.clock += 1000;
+    await panel.startRun();
+    assert.equal(starts().length, 1);
+    assert.deepEqual([...new Set(world.dispatched.map((d) => d.base))], ["http://127.0.0.1:7717"]);
+  }
+  assert.equal(runningOn("running: g1 on https://a.example\nrunning: g1\n", "g1", "http://127.0.0.1:1"), "http://127.0.0.1:1");
+  for (const base of ["https://gw.example.com", "http://127.0.0.1.example.com:1", "http://localhost:7717", "http://127.0.0.1:7717/x"]) {
+    assert.throws(() => dispatchArgs({ enforcer: "e", base, keyFile: "/k" }, ["status"]), /not handed/, base);
+  }
 });
 
 test("run is refused off Lite, and with an old or no dispatcher", async () => {
