@@ -281,5 +281,8 @@ node --test "mods/**/*.test.js" "mods/**/*.test.mjs"
 herdr-app check mods/graphwatch   # draws sample data, runs nothing
 ```
 
+Before a release, measure what the graph tab costs in CPU:
+`python3 mods/cpucheck/cpucheck.py` ([what it needs](../cpucheck/README.md)).
+
 `model.js`, `lite.js`, `run.js`, `panel.js`, `graph-layout.js` and `graph-views.js`
 hold what can be tested without the app; `main.js` and `graph.js` draw.
