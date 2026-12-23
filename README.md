@@ -740,6 +740,22 @@ machine never reaches the app:
   names another server than the saved sign-in's and `ENFORCER_API_KEY` is set,
   that key wins over `GRAPH_API_KEY` and `GRAPH_AUTH_HELPER` (which are then
   most likely the usual server's).
+- Graph Watch Lite's own key (`--api-key-file` naming the `token` file in its
+  data directory) with a loopback server is sent only to the Lite that wrote
+  the `run.json` beside it, checked on every connection before the key is
+  sent, so a program that takes the port after Lite stops does not get it. A
+  Lite that comes back on the same port is found again.
+  - On Linux the kernel is asked who holds the port, before and after
+    connecting: it must be the process `run.json` names, run by the key's
+    owner.
+  - On macOS and Windows that cannot be asked. The process must be alive and
+    the port must answer with `run.json`'s instance id, which is not secret:
+    while that process lives without its port (as it shuts down), or after a
+    crash when another process has its number, another user's program that
+    repeats the id would be sent the key.
+  - A copy of the key under another name or directory, or the key in
+    `GRAPH_API_KEY` or `ENFORCER_API_KEY`, is not recognised as Lite's and is
+    not checked.
 - A header helper runs with `ENFORCER_BASE_URL` set to the server in use, and
   without an `ENFORCER_API_KEY` that belongs to another server.
 

@@ -92,8 +92,12 @@ var clientTimeout = defaultTimeout
 const slowAfter = 3 * time.Second
 
 func newClient(base string, cred credential) *client {
-	return &client{base: strings.TrimRight(base, "/") + "/api/v1/graph", cred: cred,
+	c := &client{base: strings.TrimRight(base, "/") + "/api/v1/graph", cred: cred,
 		http: &http.Client{Timeout: clientTimeout, CheckRedirect: sameOriginRedirect}}
+	if k, ok := cred.(*keyFile); ok && k.lite != nil {
+		c.http.Transport = k.lite.transport()
+	}
+	return c
 }
 
 // authorize sets the credential's headers on req; fresh re-reads them (after a
