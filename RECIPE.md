@@ -73,7 +73,7 @@ the step counts, `needs you: N`, and zoom in Layers and Branch.
 | Layers | two-line cards (key, state, title) with a stripe in the state's colour, prerequisites above, curved links |
 | Branch | a line a step with coloured rails like `git log --graph`; in a wide pane also its title, what it comes after, and its state |
 | Waterfall | a bar a step: queued, agent run, person's run, waiting, failed; idle time is folded |
-| Mycelium | the whole plan in rings around the first steps, always fitted to the pane |
+| Mycelium | the whole plan in rings around the first steps, each step near the one it follows, names where they fit; always fitted to the pane |
 | Activity | runs starting and ending, newest first; in a wide pane also the step's title and state |
 
 | State | Mark | Colour |

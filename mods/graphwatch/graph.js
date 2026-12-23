@@ -20,7 +20,7 @@ import {
   headerCounts, stateLook, needsWord, nodeName, onTheme, isLight, minZoom, NEAR, stepTo, fitZoom,
 } from "./graph-layout.js";
 import {
-  VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
+  VIEWS, viewId, LANE_COLORS, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
 } from "./graph-views.js";
 import { button, pill, section, stepSections } from "./cards.js";
 import { changedSteps, lineKey, markOn } from "./motion.js";
@@ -613,11 +613,15 @@ export class PlanGraph extends View {
   // Past MAX_DOTS the steps are painted rather than built, one path a colour: the
   // arrows still move among them, and the chosen one is drawn over the rest.
   mycelium(content, plan, near, t, light) {
-    const dot = plan.size.dot, k = plan.scale;
+    const dot = plan.size.dot;
     if (plan.rings.length) content.child(this.stroke(plan, plan.rings, t.border, 1));
     for (const [kind, look] of Object.entries(EDGE)) {
-      const list = near.lines.filter((l) => l.kind === kind);
-      if (list.length) content.child(this.stroke(plan, list, light ? look.light : look.color, look.width, look.dash));
+      // Links between branches are fainter, so the branches read first.
+      for (const cross of [true, false]) {
+        const list = near.lines.filter((l) => l.kind === kind && Boolean(l.cross) === cross);
+        const color = light ? look.light : look.color;
+        if (list.length) content.child(this.stroke(plan, list, cross && kind !== "feeding" ? `${color}80` : color, cross ? 1 : look.width, look.dash));
+      }
     }
     const mine = near.lines.filter((l) => l.from === this.selected || l.to === this.selected);
     if (mine.length) content.child(this.stroke(plan, mine, t.accent, 2.5));
@@ -631,6 +635,8 @@ export class PlanGraph extends View {
       for (const [color, list] of colors) content.child(this.stroke(plan, list, color, 4));
       boxes = boxes.filter((b) => b.node.id === this.selected);
     }
+    // Names are drawn over every dot.
+    const names = [];
     for (const box of boxes) {
       const { node } = box;
       const look = stateLook(node.folded ? "done" : node.state);
@@ -642,21 +648,23 @@ export class PlanGraph extends View {
         .bg(selected ? t.selected : t.raised);
       // A dot too small for a mark is filled with its colour instead.
       if (dot < 12) ring.bg(color);
-      else ring.child(this.mark(node, Math.max(8, 13 * k), color));
-      const step = v_flex().id(`step-${node.id}`).absolute().left(box.x).top(box.y).w(box.w)
-        .items_center().gap(2).cursor_pointer()
-        .tooltip(`${titled(node)} — ${node.folded ? "done, folded" : look.label}`)
-        .on_click((_e, cx) => this.select(selected ? null : node.id, cx))
-        .child(ring);
-      const gx = Math.round(box.px - dot / 2), gy = box.y;
-      content.children(this.halo(node.id, node.folded ? "done" : node.state, gx, gy, dot, dot, color, dot / 2))
-        .children(this.changed(node.id, gx - 4, gy - 4, dot + 8, dot + 8, color, dot / 2 + 4));
-      if (k >= LABELS_FROM) {
-        step.child(div().max_w(box.w).truncate().text_size(Math.max(8, 11 * k))
-          .text_color(dimmed(node) ? t.muted : t.foreground).child(nodeName(node)));
+      else ring.child(this.mark(node, Math.max(8, Math.round(dot * 0.5)), color));
+      const tip = `${titled(node)} — ${node.folded ? "done, folded" : look.label}`;
+      const pick = (_e, cx) => this.select(selected ? null : node.id, cx);
+      content.children(this.halo(node.id, node.folded ? "done" : node.state, box.x, box.y, dot, dot, color, dot / 2))
+        .children(this.changed(node.id, box.x - 4, box.y - 4, dot + 8, dot + 8, color, dot / 2 + 4))
+        .child(ring.id(`step-${node.id}`).absolute().left(box.x).top(box.y).cursor_pointer().tooltip(tip).on_click(pick));
+      // The chosen step is named even where its name had no room.
+      const label = box.label ?? (selected ? { x: Math.round(box.px - 75), y: box.y + dot + 2, w: 150, h: plan.font + 4 } : null);
+      if (label) {
+        names.push(h_flex().id(`name-${node.id}`).absolute().left(label.x).top(label.y).w(label.w).h(label.h)
+          .justify_center().rounded(4).cursor_pointer().text_size(plan.font)
+          .text_color(dimmed(node) || node.state === "done" ? t.muted : t.foreground)
+          .when(selected, (el) => el.bg(t.selected)).tooltip(tip).on_click(pick)
+          .child(div().max_w(label.w).truncate().child(nodeName(node))));
       }
-      content.child(step);
     }
+    content.children(names);
   }
 
   // A line of a list view, which selects its step.

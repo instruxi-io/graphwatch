@@ -116,134 +116,276 @@ export function branchLayout(snapshot, width = 0, zoom = 1) {
 }
 
 // ---- Mycelium: roots at the centre, a ring for each layer, the whole of it
-// always in view.
-
-// A stable value in [-1, 1) for an id, so the picture is the same every time.
-export function seed(id) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0;
-  return h / 0x80000000 - 1;
-}
+// always in view. Each step has a slice of the circle inside its parent's, so
+// links are short and follow the radius, and the plan fills the circle evenly.
 
 const TWO_PI = 2 * Math.PI;
-const turn = (a) => a - TWO_PI * Math.floor(a / TWO_PI);
-// The widest angle one curve of a thread covers.
-const BEND = 0.5;
-const RING = 96, ROOM = 84, MAX_GROWN = 2.4, MAX_STRETCH = 1.8;
-const BOX = { w: 92, h: 46, dot: 26 };
-// Below this scale there is no room for words.
-export const LABELS_FROM = 0.55;
+// An angle as its distance from another, the short way: -PI to PI.
+const short = (a) => a - TWO_PI * Math.floor((a + Math.PI) / TWO_PI);
+const RING = 96, ROOM = 56, MAX_GROWN = 2.4, DOT = 26, MAX_DOT = 30, MIN_DOT = 5;
+// Room kept around the outer ring for its words, in pixels.
+const EDGE_X = 76, EDGE_Y = 34;
+// Above this many steps none is named: there is no room, and naming costs time.
+const MAX_NAMED = 500, MAX_TRIED = 16, LEAN = 0.9, SEARCH = 8000, SQUARE = 48;
+const FIRST_NAMED = ["decide", "needs_review", "review", "failed", "held", "over_cap", "running", "verifying", "ready"];
 
-// Keeps neighbours on one ring `gap` apart, each as near as it can be to the
-// angle it asked for. A ring is always big enough for its steps.
-function relax(ring, gap) {
-  if (ring.length < 2) return;
-  const sorted = [...ring].sort((a, b) => a.a - b.a || String(a.node.id).localeCompare(String(b.node.id)));
-  const min = Math.min(gap, TWO_PI / sorted.length);
-  const out = [];
-  for (const s of sorted) out.push(out.length ? Math.max(s.a, out[out.length - 1] + min) : s.a);
-  // Pushing went one way only, so the whole ring is turned back by the average.
-  const back = out.reduce((sum, a, i) => sum + a - sorted[i].a, 0) / out.length;
-  // Pushed all the way round onto the first: shared out evenly instead.
-  const even = out[out.length - 1] - out[0] > TWO_PI - min;
-  sorted.forEach((s, i) => { s.a = turn((even ? out[0] + (i * TWO_PI) / out.length : out[i]) - back); });
+// The middle direction of some angles, or null when they cancel out.
+function middle(angles) {
+  let x = 0, y = 0;
+  for (const a of angles) { x += Math.cos(a); y += Math.sin(a); }
+  return Math.hypot(x, y) < 1e-6 ? null : Math.atan2(y, x);
+}
+
+const byId = (list, id) => list.find((n) => n.id === id);
+
+// Where each step goes: its ring and angle. The plan is read as a tree, each step
+// under one of the nearest steps it waits on; its other links are what decide the
+// order of the branches around the circle.
+function radial(nodes, needs, unblocks) {
+  const ordered = inOrder(nodes);
+  const layers = [...new Set(ordered.map((n) => n.layer ?? 0))].sort((a, b) => a - b);
+  const depthOfLayer = new Map(layers.map((l, i) => [l, i]));
+  const roots = ordered.filter((n) => !(needs.get(n.id) ?? []).some((p) => (p.layer ?? 0) < (n.layer ?? 0)));
+  // One first step is the centre; several share the first ring.
+  const shift = roots.length === 1 && depthOfLayer.get(roots[0].layer ?? 0) === 0 ? 0 : 1;
+  const depth = (n) => depthOfLayer.get(n.layer ?? 0) + shift;
+  const near = new Map(), parent = new Map(), kids = new Map([[null, []]]);
+  // Each step first gets one child of its own wherever that can be arranged, so
+  // that no branch stops short while its neighbour takes two.
+  const holds = new Map();
+  const claim = (n, tried) => near.get(n.id).some((p) => {
+    if (tried.has(p.id)) return false;
+    tried.add(p.id);
+    if (holds.has(p.id) && !claim(holds.get(p.id), tried)) return false;
+    holds.set(p.id, n);
+    return true;
+  });
+  for (const n of ordered) {
+    const before = (needs.get(n.id) ?? []).filter((p) => (p.layer ?? 0) < (n.layer ?? 0));
+    const nearest = Math.max(...before.map((p) => p.layer ?? 0));
+    near.set(n.id, before.filter((p) => (p.layer ?? 0) === nearest));
+    if (ordered.length <= MAX_NAMED) claim(n, new Set());
+  }
+  const matched = new Map([...holds].map(([id, n]) => [n.id, byId(near.get(n.id), id)]));
+  for (const n of ordered) {
+    // The rest go under whichever has fewest, which spreads a fan of joins.
+    const under = matched.get(n.id) ?? near.get(n.id).reduce((best, p) =>
+      !best || (kids.get(p.id)?.length ?? 0) < (kids.get(best.id)?.length ?? 0) ? p : best, null);
+    parent.set(n.id, under);
+    push(kids, under?.id ?? null, n);
+  }
+  // How far out each ring is, in gaps. A ring of one or two steps, the tail of a
+  // plan, sits close to the last, so it does not shrink all the rest; a crowded
+  // first ring sits further out.
+  const count = [];
+  for (const n of ordered) count[depth(n)] = (count[depth(n)] ?? 0) + 1;
+  const far = [0];
+  for (let d = 1; d < count.length; d++) far[d] = far[d - 1] + (count[d] <= 2 && d > 2 ? 0.5 : d === 1 && count[d] > 20 ? 1.6 : 1);
+  // A branch is as wide as its ends need: an end far out needs less of an angle.
+  const weight = new Map();
+  for (const n of [...ordered].reverse()) {
+    const own = 1 / (far[depth(n)] || 1);
+    const sum = (kids.get(n.id) ?? []).reduce((t, k) => t + weight.get(k.id), 0);
+    weight.set(n.id, Math.max(own, sum));
+  }
+  let total = kids.get(null).reduce((t, k) => t + weight.get(k.id), 0) || 1;
+  // As much again, or what a small plan has to spare, goes by the size of each
+  // branch: a heavy one gets the angle to match, and the circle is filled evenly.
+  const spare = Math.max(total, (RING * TWO_PI) / ROOM - total);
+  const size = new Map();
+  for (const n of [...ordered].reverse()) size.set(n.id, 1 + (kids.get(n.id) ?? []).reduce((t, k) => t + size.get(k.id), 0));
+  for (const n of ordered) weight.set(n.id, weight.get(n.id) + (spare * size.get(n.id)) / ordered.length);
+  total += spare;
+  // Rings far enough apart that every end has room.
+  const gap = Math.max(RING, (ROOM * total) / TWO_PI);
+  const angle = new Map();
+  const share = () => {
+    const todo = [{ id: null, from: -Math.PI / 2, span: TWO_PI }];
+    for (let i = 0; i < todo.length; i++) {
+      const { id, from, span } = todo[i];
+      const list = kids.get(id) ?? [];
+      const sum = list.reduce((t, k) => t + weight.get(k.id), 0);
+      const room = id === null ? total : weight.get(id);
+      // Children that do not fill their parent's slice sit in the middle of it.
+      let at = from + (span * (1 - sum / room)) / 2;
+      for (const k of list) {
+        const part = (span * weight.get(k.id)) / room;
+        angle.set(k.id, at + part / 2);
+        todo.push({ id: k.id, from: at, span: part });
+        at += part;
+      }
+    }
+  };
+  // Branches joined to each other are brought side by side: each is sorted to
+  // where the steps it links to are, a few times over.
+  const linked = (n) => [...(needs.get(n.id) ?? []), ...(unblocks.get(n.id) ?? [])];
+  share();
+  for (let pass = 0; pass < 4; pass++) {
+    const under = new Map();
+    for (const n of [...ordered].reverse()) {
+      under.set(n.id, [n, ...(kids.get(n.id) ?? []).flatMap((k) => under.get(k.id))]);
+    }
+    for (const [id, list] of kids) {
+      if (list.length < 2) continue;
+      const centre = id === null || !depth(list[0]) ? Math.PI / 2 : angle.get(id) ?? Math.PI / 2;
+      const key = new Map(list.map((k) => {
+        const mine = new Set(under.get(k.id).map((n) => n.id));
+        const out = under.get(k.id).flatMap((n) => linked(n))
+          .filter((o) => !mine.has(o.id) && o.id !== id && depth(o) > 0).map((o) => angle.get(o.id));
+        const to = out.length ? middle(out) : null;
+        return [k.id, short((to ?? angle.get(k.id)) - centre)];
+      }));
+      list.sort((a, b) => key.get(a.id) - key.get(b.id));
+    }
+    share();
+  }
+  // Then each branch is tried in every place among its neighbours, and stays
+  // where the links between branches are shortest.
+  const across = [];
+  for (const n of ordered) {
+    for (const p of needs.get(n.id) ?? []) if (parent.get(n.id) !== p) across.push([p, n]);
+  }
+  const length = () => across.reduce((sum, [p, n]) => {
+    const a = far[depth(p)], b = far[depth(n)];
+    return sum + Math.sqrt(Math.max(0, a * a + b * b - 2 * a * b * Math.cos(angle.get(p.id) - angle.get(n.id))));
+  }, 0);
+  // The search costs a step or a link each time, and a render has 50 ms: it gets
+  // so much and no more, spent nearest the centre first.
+  let budget = SEARCH;
+  if (across.length && ordered.length <= MAX_NAMED) {
+    let best = length();
+    for (let pass = 0; pass < 2; pass++) {
+      for (const list of kids.values()) {
+        // Too many to try each: they keep the order above.
+        if (list.length < 2 || list.length > MAX_TRIED || budget <= 0) continue;
+        for (const child of [...list]) {
+          let keep = list.indexOf(child);
+          for (let to = 0; to < list.length && budget > 0; to++) {
+            budget -= ordered.length + across.length;
+            list.splice(list.indexOf(child), 1);
+            list.splice(to, 0, child);
+            share();
+            const now = length();
+            if (now < best - 1e-9) { best = now; keep = to; }
+          }
+          list.splice(list.indexOf(child), 1);
+          list.splice(keep, 0, child);
+        }
+      }
+    }
+    share();
+  }
+  // An end of a branch off the centre leans a little towards what else it joins,
+  // though not onto its neighbours on the ring.
+  for (const n of ordered) {
+    if (kids.get(n.id)?.length || !depth(n) || (parent.get(n.id) && depth(parent.get(n.id)))) continue;
+    const others = linked(n).filter((o) => depth(o) > 0 && o !== parent.get(n.id)).map((o) => angle.get(o.id));
+    const to = others.length ? middle(others) : null;
+    if (to === null) continue;
+    const centre = angle.get(n.id), min = ROOM / (far[depth(n)] * gap);
+    let by = Math.max(-LEAN, Math.min(LEAN, short(to - centre)));
+    for (const o of ordered) {
+      if (o === n || depth(o) !== depth(n)) continue;
+      const between = short(angle.get(o.id) - centre);
+      if (by > 0 && between > 0) by = Math.min(by, Math.max(0, between - min));
+      if (by < 0 && between < 0) by = Math.max(by, Math.min(0, between + min));
+    }
+    angle.set(n.id, centre + by);
+  }
+  return { ordered, depth, angle, parent, radiusOf: (d) => far[d] * gap, deepest: far[far.length - 1] * gap || gap };
+}
+
+// Names that fit without covering a step or another name: those that matter
+// first, under their step, else over it or beside it.
+function nameSteps(boxes, dot, font, width, height) {
+  if (boxes.length > MAX_NAMED) return;
+  // What is taken, by the squares of the view it touches, so that a name is
+  // only compared with what is near it.
+  const squares = new Map();
+  const touched = ([x, y, w, h], visit) => {
+    for (let i = Math.floor(x / SQUARE); i <= (x + w) / SQUARE; i++) {
+      for (let j = Math.floor(y / SQUARE); j <= (y + h) / SQUARE; j++) if (visit(i * 4096 + j)) return true;
+    }
+    return false;
+  };
+  const take = (box) => touched(box, (k) => { push(squares, k, box); });
+  const free = (box) => {
+    const [x, y, w, h] = box;
+    if (x < 0 || y < 0 || x + w > width || y + h > height) return false;
+    return !touched(box, (k) => {
+      for (const o of squares.get(k) ?? []) {
+        if (x < o[0] + o[2] && o[0] < x + w && y < o[1] + o[3] && o[1] < y + h) return true;
+      }
+      return false;
+    });
+  };
+  for (const b of boxes) take([b.px - dot / 2 - 1, b.py - dot / 2 - 1, dot + 2, dot + 2]);
+  const rank = (b) => {
+    const i = FIRST_NAMED.indexOf(b.node.folded ? "done" : b.node.state);
+    return i < 0 ? FIRST_NAMED.length : i;
+  };
+  for (const b of [...boxes].sort((a, b) => rank(a) - rank(b) || a.row - b.row)) {
+    const name = String(b.node.key || b.node.title || b.node.id);
+    const w = Math.round(Math.min(150, name.length * font * 0.58 + 6)), h = font + 4;
+    let at = null;
+    for (let side = 0; side < 4 && !at; side++) {
+      const x = side === 2 ? b.px + dot / 2 + 4 : side === 3 ? b.px - dot / 2 - 4 - w : b.px - w / 2;
+      const y = side === 0 ? b.py + dot / 2 + 2 : side === 1 ? b.py - dot / 2 - h - 2 : b.py - h / 2;
+      const box = [Math.round(x), Math.round(y), w, h];
+      if (free(box)) at = box;
+    }
+    if (!at) continue;
+    take(at);
+    b.label = { x: at[0], y: at[1], w, h };
+  }
 }
 
 export function myceliumLayout(snapshot, width = 800, height = 600) {
   const { needs, unblocks, edges } = links(snapshot);
-  const byLayer = new Map();
-  for (const n of inOrder(snapshot?.nodes ?? [])) push(byLayer, n.layer ?? 0, n);
-  // Placed in rounds. A step on the centre's own ring is free to sit anywhere, so a
-  // later round gives it the side of what waits on it.
-  const place = (before) => {
-  const placed = new Map(), rings = [];
-  let radius = 0;
-  [...byLayer.keys()].sort((a, b) => a - b).forEach((layer, d) => {
-    const nodes = byLayer.get(layer);
-    const fits = nodes.length > 1 ? (nodes.length * ROOM) / TWO_PI : 0;
-    radius = d === 0 ? fits : Math.max(radius + RING, fits);
-    const list = nodes.map((node, i) => {
-      if (d === 0) return { node, a: (TWO_PI * i) / nodes.length, r: radius };
-      // Towards the nearest ring it waits on: averaging every parent puts a step
-      // between two far sides, a long thread away from both.
-      const parents = needs.get(node.id) ?? [];
-      const near = Math.max(...parents.map((p) => p.layer ?? 0));
-      let sx = 0, sy = 0;
-      for (const p of parents.filter((p) => (p.layer ?? 0) === near)) {
-        const from = placed.get(p.id);
-        // One at the very centre points nowhere.
-        if (from && from.r) { sx += Math.cos(from.a); sy += Math.sin(from.a); }
-      }
-      if (!sx && !sy && before) {
-        for (const c of unblocks.get(node.id) ?? []) {
-          const to = before.get(c.id);
-          if (to && to.r) { sx += Math.cos(to.a); sy += Math.sin(to.a); }
-        }
-      }
-      // With nothing to lean towards, the ring is shared out all the way round.
-      if (!sx && !sy) return { node, a: turn((TWO_PI * i) / nodes.length + seed(String(node.id)) * 0.2), r: radius };
-      return { node, a: turn(Math.atan2(sy, sx) + seed(String(node.id)) * 0.2), r: radius };
-    });
-    if (d > 0) relax(list, ROOM / Math.max(radius, 1));
-    for (const s of list) placed.set(s.node.id, s);
-    rings.push(list);
-  });
-  return { placed, rings, radius };
-  };
-  // Each round starts from where the last one put things, until they agree.
-  let laid = place();
-  for (let i = 0; i < 2; i++) laid = place(laid.placed);
-  const { rings, radius } = laid;
+  const { ordered, depth, angle, parent, radiusOf, deepest } = radial(snapshot?.nodes ?? [], needs, unblocks);
+  const radius = deepest;
   // Fitted: the outer ring and its words fill the view, whatever its size. A
   // small plan is not blown up past a point.
-  const scale = Math.min(MAX_GROWN, width / (2 * radius + BOX.w + 16), height / (2 * radius + 2 * BOX.h + 16));
-  const w = Math.max(8, Math.round(BOX.w * scale)), h = Math.max(8, Math.round(BOX.h * scale));
-  const dot = Math.max(5, Math.round(BOX.dot * scale));
+  const scale = Math.max(0.001, Math.min(MAX_GROWN, (width / 2 - Math.min(EDGE_X, width / 6)) / radius,
+    (height / 2 - Math.min(EDGE_Y, height / 8)) / radius));
+  const dot = Math.round(Math.max(MIN_DOT, Math.min(MAX_DOT, DOT * scale)));
+  const font = Math.round(Math.max(11, Math.min(13, 11 * scale)));
   const cx = width / 2, cy = height / 2;
-  // A wide view draws the circle as an oval, so the sides are not left empty.
-  const stretch = Math.max(1, Math.min(MAX_STRETCH, (width - BOX.w * scale - 16) / Math.max(1, 2 * radius * scale)));
-  const point = (a, r) => [cx + r * scale * stretch * Math.cos(a), cy + r * scale * Math.sin(a)];
-  const at = new Map();
-  const rows = rings.map((list, row) => list
-    .map((s) => {
-      const [px, py] = point(s.a, s.r);
-      const box = { node: s.node, row, x: Math.round(px - w / 2), y: Math.round(py - dot / 2), w, h, px, py, a: s.a, r: s.r };
-      at.set(s.node.id, box);
-      return box;
-    })
-    .sort((a, b) => a.x - b.x || a.y - b.y));
-  // Each thread runs outward only, turning the short way round as it goes, so it
-  // follows the rings and never loops back on itself.
+  const point = (a, r) => [cx + r * scale * Math.cos(a), cy + r * scale * Math.sin(a)];
+  const at = new Map(), rows = [];
+  for (const node of ordered) {
+    const row = depth(node), a = angle.get(node.id), r = radiusOf(row);
+    const [px, py] = point(a, r);
+    const box = { node, row, x: Math.round(px - dot / 2), y: Math.round(py - dot / 2), w: dot, h: dot, px, py, a, r, label: null };
+    at.set(node.id, box);
+    (rows[row] ??= []).push(box);
+  }
+  nameSteps([...at.values()], dot, font, width, height);
+  // A link down a branch leaves along its ring's radius and arrives along the next
+  // one's. One between branches bows towards the middle, the more the further
+  // round it goes, so it never loops out past its steps.
   const paths = edges.map(({ from, to }) => {
     const p = at.get(from.id), c = at.get(to.id);
-    // One at the very centre points nowhere: its thread leaves straight.
-    const a0 = p.r ? p.a : c.a, sweep = turn(c.a - a0 + Math.PI) - Math.PI;
-    const along = (u) => point(a0 + sweep * u * u * (3 - 2 * u), p.r + (c.r - p.r) * u);
-    const slope = (u) => {
-      const h = 1e-4, from = along(u - h), to = along(u + h);
-      return [(to[0] - from[0]) / (2 * h), (to[1] - from[1]) / (2 * h)];
-    };
-    const n = Math.max(1, Math.ceil(Math.abs(sweep) / BEND));
-    const segs = Array.from({ length: n }, (_, i) => {
-      const u = i / n, w = (i + 1) / n, k = 1 / (3 * n);
-      const [x0, y0] = i ? along(u) : [p.px, p.py], [x1, y1] = i + 1 < n ? along(w) : [c.px, c.py];
-      const d0 = slope(u), d1 = slope(w);
-      return [x0, y0, x1, y1, x0 + d0[0] * k, y0 + d0[1] * k, x1 - d1[0] * k, y1 - d1[1] * k];
-    });
-    return { kind: edgeKind(from, to), from: from.id, to: to.id, segs };
+    // One at the very centre points nowhere: its link leaves straight.
+    const a0 = p.r ? p.a : c.a, turn = short(c.a - a0), a1 = a0 + turn;
+    const cross = parent.get(to.id) !== from && Math.abs(turn) > 0.35;
+    const pull = 1 - 0.75 * Math.abs(turn) / Math.PI, mid = (p.r + c.r) / 2;
+    return { kind: edgeKind(from, to), from: from.id, to: to.id, cross,
+      segs: [[p.px, p.py, c.px, c.py, ...point(a0, cross ? p.r * pull : mid), ...point(a1, cross ? c.r * pull : mid)]] };
   });
   // A faint circle for each ring, so the whole of it reads as one, however the
   // steps fall on it. Four curves make a circle.
-  const round = [...new Set(rings.map((list) => list[0].r).filter((r) => r > 0))].map((r) => {
-    const R = r * scale, k = R * 0.5523, W = R * stretch, K = k * stretch;
+  const round = [...new Set([...at.values()].map((b) => b.r).filter((r) => r > 0))].sort((a, b) => a - b).map((r) => {
+    const R = r * scale, k = R * 0.5523;
     return { segs: [
-      [cx + W, cy, cx, cy + R, cx + W, cy + k, cx + K, cy + R],
-      [cx, cy + R, cx - W, cy, cx - K, cy + R, cx - W, cy + k],
-      [cx - W, cy, cx, cy - R, cx - W, cy - k, cx - K, cy - R],
-      [cx, cy - R, cx + W, cy, cx + K, cy - R, cx + W, cy - k],
-    ], r: R, rx: W };
+      [cx + R, cy, cx, cy + R, cx + R, cy + k, cx + k, cy + R],
+      [cx, cy + R, cx - R, cy, cx - k, cy + R, cx - R, cy + k],
+      [cx - R, cy, cx, cy - R, cx - R, cy - k, cx - k, cy - R],
+      [cx, cy - R, cx + R, cy, cx + k, cy - R, cx + R, cy - k],
+    ], r: R, rx: R };
   });
-  return { kind: "mycelium", rows, at, needs, unblocks, lines: paths, rings: round, scale, size: { rowH: RING, pad: 0, dot }, width, height };
+  const sorted = rows.filter(Boolean).map((list) => list.sort((a, b) => a.x - b.x || a.y - b.y));
+  return { kind: "mycelium", rows: sorted, at, needs, unblocks, lines: paths, rings: round, scale, font, size: { rowH: RING, pad: 0, dot }, width, height };
 }
 
 // ---- The timeline views.
