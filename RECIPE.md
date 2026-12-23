@@ -1,6 +1,6 @@
 # Graph Watch
 
-A window onto plans that are graphs of steps. A panel lists your plans in their
+The graphwatch mod: a window onto plans that are graphs of steps. A panel lists your plans in their
 folders, shows what in each one waits on you and lets you answer it. **Open**
 draws a plan in a tab of its own, five ways, with a mark and colour for each
 step's state.
