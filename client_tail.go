@@ -52,8 +52,9 @@ func (c *client) streamFrom(ctx context.Context, graphID, last string, fn func(s
 		}
 		began := time.Now()
 		var wait time.Duration // the server's retry: hint, if it sent one
-		// No timeout: the body never ends.
-		resp, err := (&http.Client{CheckRedirect: sameOriginRedirect}).Do(req)
+		// No timeout: the body never ends. The transport is the client's, which
+		// may be one that checks whom it connects to (lite_key.go).
+		resp, err := (&http.Client{Transport: c.http.Transport, CheckRedirect: sameOriginRedirect}).Do(req)
 		if errors.Is(err, errRedirectOrigin) { // asking again gets the same answer
 			status("refused: " + err.Error())
 			return

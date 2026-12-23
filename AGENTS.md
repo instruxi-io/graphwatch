@@ -197,6 +197,8 @@ and say so in the commit.
   (`resolveAuth` in `auth.go`; the plugin's `src/credentials.mjs` has the same
   rules). Never send a credential to another origin: every `http.Client` takes
   `sameOriginRedirect`, because net/http forwards `X-API-Key` across hosts.
+- Lite's own key goes out only on connections `lite_key.go` has checked, so
+  every request with a credential goes through `client.http`'s transport.
 
 A key or sign-in with only `enforcer:read` is enough to watch. Demo mode also
 needs `enforcer:graph-graph-import.write` (graphwatch creates its demo graph

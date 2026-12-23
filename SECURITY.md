@@ -24,7 +24,9 @@ downloading it or with `go install github.com/instruxi-io/graphwatch@latest`.
   to `ENFORCER_BASE_URL`'s server (else the one in use), the plugin's saved
   sign-in to the server it was saved for. With no credential for the server in
   use it calls it unauthenticated and says so; see the README's "Server and
-  credentials".
+  credentials". Graph Watch Lite's own key file, used with a loopback address,
+  is sent only on a connection checked to be Lite's; the README says what that
+  check can tell on each system.
 - It never prints a key, token or `Authorization` header, and never writes a
   credential file. `GRAPH_AUTH_HELPER` runs the command you give it, through
   `sh -c`, to obtain request headers.

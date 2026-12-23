@@ -38,6 +38,7 @@ func (k apiKey) headers(context.Context, bool) (map[string]string, error) {
 // restart. A file that cannot be read then, or is empty, keeps the old key.
 type keyFile struct {
 	path string
+	lite *liteGuard // set when the key is Graph Watch Lite's own: see lite_key.go
 	mu   sync.Mutex
 	key  string
 }
@@ -208,7 +209,9 @@ func resolveCredential(env envLookup, home string, flags authFlags) (cred creden
 //     (the plugin's graphEnvKey). A GRAPH_AUTH_HELPER that runs the plugin's
 //     own header helper is the saved sign-in and is bound like it.
 //   - --api-key-file is named on the command line, beside --base, and is
-//     sent to the server in use.
+//     sent to the server in use. Graph Watch Lite's own key, on the
+//     loopback, is sent only on connections checked to be Lite's
+//     (lite_key.go).
 //
 // A server none of the credentials found belongs to is called
 // unauthenticated, with a hint saying which were withheld and why.
@@ -264,7 +267,7 @@ func resolveAuth(env envLookup, home string, flags authFlags) (credential, authI
 		if key == "" {
 			return nil, info, fmt.Errorf("--api-key-file %s is empty", flags.apiKeyFile)
 		}
-		return done(&keyFile{path: flags.apiKeyFile, key: key}, "--api-key-file")
+		return done(&keyFile{path: flags.apiKeyFile, key: key, lite: liteGuardFor(flags.apiKeyFile, base)}, "--api-key-file")
 	}
 	if redirected && enfKeyHere {
 		return done(apiKey(enfKey), "ENFORCER_API_KEY")
