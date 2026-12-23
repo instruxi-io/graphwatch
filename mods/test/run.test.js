@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Panel, RUN_ONLY_LITE } from "../graphwatch/panel.js";
 import { LOCATE, parseLocate } from "../graphwatch/lite.js";
-import { DISPATCH, MAKE, UNDER_HOME, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId } from "../graphwatch/run.js";
+import { DISPATCH, MAKE, UNDER_HOME, dispatchArgs, enforcerFit, runningOn, statusLines, startWords, importedId, WORKED, parseWorked, stopWords } from "../graphwatch/run.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const ID = "01a29de5-50d5-7000-8c36-7d05dd40b762";
@@ -313,4 +313,33 @@ test("the chosen step's details are read by id", async () => {
   assert.equal(panel.step.node.description, "d");
   await panel.showStep("");
   assert.equal(panel.step, null);
+});
+
+test("the question does not claim the folder is where every step works", async () => {
+  const { panel } = machine();
+  await panel.tick();
+  panel.askRun(1, "~/code");
+  assert.match(panel.runAsk.sentence, /repo checked out in \/h\/code .* scratch folder under ~\/\.config\/enforcer\/dispatch/);
+  assert.doesNotMatch(panel.runAsk.sentence, /change files under/);
+});
+
+test("where a step was worked is read from the dispatcher's log, the latest launch winning", () => {
+  const home = mkdtempSync(join(tmpdir(), "worked-"));
+  const dir = join(home, "dispatch", "g1@127.0.0.1-7717");
+  mkdirSync(dir, { recursive: true });
+  const launch = (ts, key, cwd, note) => JSON.stringify({ ts, event: "launch", key, msg: `launch ${key} pid=1 harness=claude model=m mode=cold session=s cwd=${cwd} (${note}) log=/l autocompact=auto` });
+  writeFileSync(join(dir, "dispatcher.jsonl"), [
+    launch("2026-01-01T00:00:00Z", "a", "/s/work/a", "scratch dir (no data.repo)"),
+    launch("2026-01-02T00:00:00Z", "a", "/h/code/r-12345678-a", "added off origin/main"),
+    launch("2026-01-01T00:00:00Z", "b", "/s/work/b", "scratch dir (no checkout of r under /h/code)"),
+    '{"event":"launch"', "",
+  ].join("\n"));
+  const out = execFileSync("sh", ["-c", WORKED, "sh", "g1", "", "7717"], { env: { PATH: process.env.PATH, ENFORCER_CONFIG_HOME: home } }).toString();
+  assert.deepEqual(parseWorked(out), { a: { cwd: "/h/code/r-12345678-a", scratch: false }, b: { cwd: "/s/work/b", scratch: true } });
+});
+
+test("Stop says it lets the running step finish, plural with more than one worker", () => {
+  assert.equal(stopWords(["workers (1):", "  a  1 min  m"]).label, "Stop after this step");
+  assert.equal(stopWords([]).label, "Stop after this step");
+  assert.deepEqual(stopWords(["workers (2):"]), { label: "Stop after these steps", waiting: "Finishing these steps. Nothing new will start." });
 });

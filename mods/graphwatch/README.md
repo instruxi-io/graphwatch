@@ -97,19 +97,26 @@ app) and nothing is run.
 **Run…** starts the Enforcer plugin's dispatcher for the chosen plan:
 `enforcer dispatch <graph> --workers N --attend --repo-root <folder>`, pointed at
 Lite with `ENFORCER_BASE_URL` and `ENFORCER_API_KEY`. **This starts real model
-workers, which cost money**, run commands and change files under the folder
+workers, which cost money**, run commands and change files,
 and may push branches and open pull requests. It asks first, and the question is
 where the number of workers and the folder are set. A folder that does not exist is created when you confirm. There is no default folder:
 a run is refused until you give an absolute path (or one starting with `~`).
 
+The folder is where the dispatcher looks for repo checkouts, not where every step
+works. A step whose `data.repo` is checked out in it gets a git worktree there
+(`<folder>/<repo>-<plan>-<step>`). Any other step works in a scratch folder,
+`~/.config/enforcer/dispatch/<plan>@127.0.0.1-<port>/work/<step>`. A step's
+detail shows **Worked in**, read from the dispatcher's log on this computer.
+
 While it runs, the panel shows what `enforcer dispatch status` says, and
-**Stop** runs `enforcer dispatch stop`: no new workers start, and the running
-ones finish their step. `--attend` keeps the dispatcher waiting while something
+**Stop after this step** (**these steps** with more than one worker) runs
+`enforcer dispatch stop`: no new workers start, but a running one finishes its
+step and it can end up done. The panel says so until the dispatcher exits. `--attend` keeps the dispatcher waiting while something
 needs you.
 
 The same Run, Stop and status are in the header of a plan's graph tab. There is
 none of them while an earlier epoch is shown; **Go to current** returns. A dispatcher already running for
-the plan, started here or in a terminal (by id or slug), is shown with **Stop**,
+the plan, started here or in a terminal (by id or slug), is shown with the Stop button,
 also after the tab is reopened, and no second one is started. Only a dispatcher
 working this Lite (`http://127.0.0.1:` and its port) is stopped from here. One
 for a plan of the same name on another server, or on a port Lite had before, is
@@ -129,7 +136,7 @@ behind it can be pressed, and only its buttons confirm: no key does. Esc in a
 graph tab closes the dialog; in the Graph Watch window, which is itself a dialog
 of Herdr's, Esc closes the whole window and the question with it.
 
-**Browse…** picks the folder the workers work in (and an added endpoint's key
+**Browse…** picks the folder holding your repo checkouts (and an added endpoint's key
 file) with the system's own picker. The path can also be typed.
 
 ## New epoch
@@ -153,7 +160,7 @@ panel work as before.
 ![The graph tab](../pictures/graph.png)
 
 The header's first row is the plan's name, its epoch, **New epoch…** and
-**Run…** or **Stop** with the dispatcher's status (see [Run](#run)). The second
+**Run…** or the Stop button, with the dispatcher's status (see [Run](#run)). The second
 switches the view (the choice is remembered) and shows the step counts that are
 not zero, and zoom where the view has it.
 
@@ -172,12 +179,15 @@ fill the tab.
 
 ### Motion
 
-A running step, or one that calls for you, has a still glow. A step that changes
-state is ringed for a moment, Activity lines slide in and dialogs rise into
-place. Nothing repeats: a repeating animation redraws the whole window the whole
-time it is on screen. Nothing starts out hidden, so a window in the background
-never shows a blank drawing. If the desktop has animations turned off (GNOME) or
-Reduce motion on (macOS), nothing moves; the setting is read when the tab opens.
+A running step's ◐ mark turns (◐ ◓ ◑ ◒, a step every 280 ms) wherever it is
+shown, so it looks at work. The app steps the frames itself, only while the mark
+is on screen. A running step, or one that calls for you, has a still glow. A step
+that changes state is ringed for a moment, Activity lines slide in and dialogs
+rise into place. Nothing else repeats: a continuous animation redraws the whole
+window every frame it is on screen. Nothing starts out hidden, so a window in the
+background never shows a blank drawing. If the desktop has animations turned off
+(GNOME) or Reduce motion on (macOS), nothing moves; the setting is read when the
+tab opens.
 
 A large plan's finished steps are drawn as one (`×10 done`). Click it, or select
 it and press Enter, to draw them; x on one of them folds them again. **Show all

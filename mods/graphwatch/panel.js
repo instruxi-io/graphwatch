@@ -368,7 +368,7 @@ export class Panel {
       const r = await this.graphwatch(m.showArgs(graph, id, flags));
       if (r.code !== 0) throw new Error(m.said(r));
       const { node, runs } = JSON.parse(r.stdout);
-      next = { graph, id, node, runs: runs ?? [], error: "" };
+      next = { graph, id, node, runs: runs ?? [], where: this.runs[graph]?.worked?.[node?.key], error: "" };
     } catch (e) {
       next = { graph, id, node: null, runs: [], error: String(e?.message ?? e) };
     }
@@ -460,18 +460,29 @@ export class Panel {
         if (gen !== this.gen) return;
         lines = one.code === 0 ? runner.statusLines(one.stdout) : [m.said(one)];
       }
-      this.runs[graph] = { server, other, name, lines, stopping: Boolean(server && held?.stopping), at: this.host.now() };
+      const worked = await this.readWorked(graph);
+      if (gen !== this.gen) return;
+      this.runs[graph] = { server, other, name, lines, worked, stopping: Boolean(server && held?.stopping), at: this.host.now() };
     } catch (e) {
       this.runs[graph] = { server: held?.server ?? "", name: held?.name, lines: [], error: String(e?.message ?? e), at: this.host.now() };
     }
     this.changed();
   }
 
+  /** Where this plan's steps were worked, from the dispatcher's log on this computer. */
+  async readWorked(graph) {
+    const slug = this.graphs.find((g) => g.id === graph)?.slug ?? "";
+    const r = await this.host.exec("sh", ["-c", runner.WORKED, "sh", m.word(graph), slug && m.word(slug), String(this.lite.port)]);
+    const home = this.tools.userHome;
+    return Object.fromEntries(Object.entries(runner.parseWorked(r.stdout)).map(([key, w]) =>
+      [key, { ...w, cwd: m.clean(home && w.cwd.startsWith(`${home}/`) ? `~${w.cwd.slice(home.length)}` : w.cwd, 300) }]));
+  }
+
   /** The folder workers are given, or why there is none. There is no default. */
   folderOf(folder) {
     const home = this.tools?.userHome ?? "";
     let dir = String(folder ?? "").trim();
-    if (!dir) return { dir: "", why: "Choose the folder the workers should work in. There is no default." };
+    if (!dir) return { dir: "", why: "Choose the folder that holds your repo checkouts. There is no default." };
     if (dir === "~" || dir.startsWith("~/")) dir = `${home}${dir.slice(1)}`;
     if (!dir.startsWith("/")) return { dir: "", why: "The folder to work in must be an absolute path (or start with ~/)." };
     return { dir, why: "" };

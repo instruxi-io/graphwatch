@@ -13,7 +13,8 @@ import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
 import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, graphTag, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
 import { PlanGraph } from "./graph.js";
-import { reducedMotion } from "./motion.js";
+import { reducedMotion, markOn } from "./motion.js";
+import { folderUse, stopWords } from "./run.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
 import { itemsFor } from "./graph-layout.js";
 import { button, pill, stepSections } from "./cards.js";
@@ -276,7 +277,7 @@ export default class GraphWatch extends View {
   }
 
   makeInputs() {
-    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["draft.folder", "folder to save in (optional), e.g. Work/Releases"], ["folder", "folder the workers work in (required)"]]) {
+    for (const [key, label] of [["add.name", "name"], ["add.base", "https://gateway.example.com"], ["add.key", "key file (optional)"], ["filter", "Filter graphs"], ["plan", "/path/to/plan.json"], ["draft.folder", "folder to save in (optional), e.g. Work/Releases"], ["folder", "folder holding your repo checkouts (required)"]]) {
       this.input(key, label);
     }
     for (const [key, placeholder] of [["prompt", "What should the plan get done?"], ["changes", "Ask for changes, or answer the planner"]]) {
@@ -418,7 +419,7 @@ export default class GraphWatch extends View {
     this.pickError = "";
     try {
       const picked = folder
-        ? await pickFolder({ prompt: "Folder the workers work in" })
+        ? await pickFolder({ prompt: "Folder holding your repo checkouts" })
         : (await pickFiles({ prompt: "Key file", multiple: false }))?.[0];
       if (picked) {
         this.inputs[key].set_value(picked);
@@ -901,7 +902,7 @@ export default class GraphWatch extends View {
       if (canRun) {
         out.children(this.runChoices(t))
           .child(div().w_full().text_color(t.muted).child(
-            `“New epoch and run” also starts up to ${this.workers} model worker${this.workers === 1 ? "" : "s"}, which costs real money until the plan finishes or you stop it. They run commands and change files under that folder (created if it does not exist), and may push branches and open pull requests.`));
+            `“New epoch and run” also starts up to ${this.workers} model worker${this.workers === 1 ? "" : "s"}, which costs real money until the plan finishes or you stop it. ${folderUse("the folder below (created if it does not exist)")} Workers run commands and change files, and may push branches and open pull requests.`));
       }
       if (c.why) out.child(div().w_full().text_color(t.ansi3).child(c.why));
       if (p.runError) out.child(div().w_full().text_color(t.blocked).child(p.runError));
@@ -934,11 +935,11 @@ export default class GraphWatch extends View {
       list.push({ id: "epoch-new", label: p.runBusy === "preview" ? "Reading…" : "New epoch…", on: act(() => p.askEpoch()) });
     }
     if (run?.server) {
-      if (!run.stopping) list.push({ id: "stop", label: p.runBusy === "stop" ? "Stopping…" : "Stop", on: act(() => p.stopRun()) });
+      if (!run.stopping) list.push({ id: "stop", label: p.runBusy === "stop" ? "Stopping…" : stopWords(run.lines).label, on: act(() => p.stopRun()) });
     } else if (!p.runBlocker()) {
       list.push({ id: "run", label: "Run…", primary: true, on: act(() => this.askRun()) });
     }
-    return { note: run?.server ? (run.stopping ? "Stopping…" : "Dispatcher running") : "", list };
+    return { note: run?.server ? (run.stopping ? stopWords(run.lines).waiting : "Dispatcher running") : "", list };
   }
 
   askRun() {
@@ -952,11 +953,17 @@ export default class GraphWatch extends View {
     const run = p.runs[p.selected];
     const out = [];
     if (run?.server) {
-      out.push(this.note(run.stopping ? "Stopping: running workers finish, no new ones start." : "The dispatcher is running.", t.ansi3));
+      out.push(this.note(run.stopping ? stopWords(run.lines).waiting : "The dispatcher is running.", t.ansi3));
     }
     if (run?.other) out.push(this.note(`A dispatcher for a plan of this name works ${run.other}, not this Lite. It is not stopped from here.`, t.dim));
     if (run?.lines.length) out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).children(run.lines.map((l) => div().w_full().child(l))));
     if (run?.error) out.push(this.note(run.error, t.blocked));
+    const worked = Object.entries(run?.worked ?? {});
+    if (worked.length) {
+      out.push(v_flex().w_full().flex_none().gap(2).text_color(t.muted).child("Where steps were worked:")
+        .children(worked.slice(-5).map(([key, w]) => div().w_full().child(`${key}: ${w.cwd}${w.scratch ? " (scratch)" : ""}`)))
+        .when(worked.length > 5, (el) => el.child(div().child(`and ${worked.length - 5} more, on each step`))));
+    }
     if (p.runError) out.push(this.note(p.runError, t.blocked));
     return out;
   }
@@ -971,7 +978,7 @@ export default class GraphWatch extends View {
     const run = p.runs[p.selected];
     const row = h_flex().w_full().flex_none().gap(8).items_center().justify_end();
     if (run?.server) {
-      if (!run.stopping) row.child(this.button("stop", p.runBusy === "stop" ? "Stopping…" : "Stop", t, () => p.stopRun()));
+      if (!run.stopping) row.child(this.button("stop", p.runBusy === "stop" ? "Stopping…" : stopWords(run.lines).label, t, () => p.stopRun()));
     } else {
       if (!p.epochBlocker()) row.child(this.button("epoch-new", p.runBusy === "preview" ? "Reading…" : "New epoch…", t, () => p.askEpoch()));
       if (!why) row.child(this.button("run", "Run…", t, () => this.askRun(), true));
@@ -990,7 +997,7 @@ export default class GraphWatch extends View {
       const head = h_flex().id(`row-${n.id}`).w_full().flex_none().h(30).px(10).gap(8).items_center().cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.act(cx, () => p.showStep(open ? "" : n.id)))
-        .child(div().w(14).flex_none().text_color(t[look.color]).child(look.mark))
+        .child(markOn(div().w(14).flex_none().text_color(t[look.color]), look.mark, this.still))
         .child(div().flex_1().min_w(0).truncate().child(String(n.title || n.key || n.id)))
         .child(div().flex_none().text_color(t.dim).child(look.label));
       if (!open) return head;
@@ -1029,7 +1036,7 @@ export default class GraphWatch extends View {
       head.child(div().w_full().h(5).rounded(3).bg(t.border).overflow_hidden()
         .child(div().id(`done-${graph.id}`).h_full().rounded(3).bg(t.ansi6).transition("width", { duration: 400, easing: "ease-out" }).w(Math.max(0, Math.round((this.width - (this.width < NARROW ? 0 : LIST) - 32) * done / total)))))
         .child(h_flex().w_full().flex_wrap().gap(12).children(counts.map((s) => h_flex().flex_none().gap(4)
-          .child(div().text_color(t[s.color]).child(s.mark))
+          .child(markOn(div().text_color(t[s.color]), s.mark, this.still))
           .child(div().text_color(t.muted).child(`${s.n} ${s.label}`)))));
     }
     const body = v_flex().id("plan-body").w_full().flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(10);

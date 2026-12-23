@@ -1,5 +1,20 @@
-// The pure half of what moves in the drawing. Only one-off transitions: anything
-// that repeats redraws the whole window for as long as it is on screen.
+// The pure half of what moves in the drawing. One-off transitions, and one thing
+// that repeats: the running mark turns, a few frames a second. A continuous
+// animation redraws the whole window for as long as it is on screen, so no other
+// is used.
+
+/** The running mark, a quarter turn at a time. */
+export const RUNNING_FRAMES = ["◐", "◓", "◑", "◒"];
+export const RUNNING_MS = 280;
+
+/**
+ * `el` with a state's mark as its text. The running one steps round, unless less
+ * movement is asked for. The app turns the frames itself, only while the element
+ * is on screen, so there is no timer to stop.
+ */
+export function markOn(el, mark, still) {
+  return !still && mark === RUNNING_FRAMES[0] ? el.frames(RUNNING_FRAMES, RUNNING_MS) : el.child(mark);
+}
 
 // The steps whose state differs between two readings of one plan.
 export function changedSteps(before, after) {

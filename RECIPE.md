@@ -37,7 +37,7 @@ not read them itself.
 `127.0.0.1`. `graphwatch` talks to whichever server you chose.
 
 **It can spend money.** **Run…** starts real model workers, which **cost money**,
-run commands and change files in the folder you pick, and may push branches and
+run commands and change files, and may push branches and
 open pull requests. **Draft plan** and **Send changes** call the model connected
 in Lite, which may cost money too. Each needs a click; Run asks again first.
 
@@ -65,7 +65,7 @@ in Lite, which may cost money too. Each needs a click; Run asks again first.
 - Under 720px wide it is one column, with `← Plans` to go back.
 
 **The graph tab**, named `graph: <folder>/<plan>`. Its header has the plan's
-name, `epoch N`, `New epoch…`, `Run…` or `Stop`, a switch between five views,
+name, `epoch N`, `New epoch…`, `Run…` or `Stop after this step`, a switch between five views,
 the step counts, `needs you: N`, and zoom in Layers and Branch.
 
 | View | What it draws |
@@ -115,13 +115,15 @@ publishes none. What it shows is each step's state, above.
 - **Terminal view** runs `graphwatch --graph <id>` in a terminal.
 - **What moves**: a step whose state changes is ringed briefly, new Activity
   lines slide in, dialogs rise into place, the progress bar eases. A running
-  step has a still glow. Nothing repeats, and with animations off in GNOME (or
-  Reduce motion on macOS) nothing moves.
+  step's ◐ mark turns, about four times a second, over a still glow. Nothing else
+  repeats, and with animations off in GNOME (or Reduce motion on macOS) nothing
+  moves.
 - **+ New** (Lite): describe a plan and Lite's planner drafts it for you to
   accept, or import a JSON plan document. Neither runs it.
-- **Run…** (Lite only) asks for 1–3 workers and a folder (no default), states the
-  cost, and starts `enforcer dispatch`. **Stop** (for dispatchers on this
-  Lite only) starts no new workers; running ones finish their step.
+- **Run…** (Lite only) asks for 1–3 workers and a folder of repo checkouts (no default), states the
+  cost, and starts `enforcer dispatch`. **Stop after this step** (for
+  dispatchers on this Lite only) starts no new workers; running ones finish their
+  step, and the mod says so until the dispatcher exits.
 - **New epoch…** (Lite only) shows what would be reset, then runs the plan's
   steps again, keeping earlier runs as history. Earlier epochs are read-only.
 - **Start Lite** appears when `gwlite` is installed but not running.
@@ -162,8 +164,8 @@ mod: "graphwatch"}`. No layout, keys file or art.
   **Hosted** uses your environment and sign-in.
 - On **Hosted** without a sign-in the panel only says to run `graphwatch login`.
   Do that once, in a terminal.
-- A repeating animation redraws the whole window the whole time it is on screen.
-  Do not add one. Never start a drawing at zero opacity: a window in the
+- A continuous animation redraws the whole window every frame while it is on
+  screen. Do not add one: the running mark uses `.frames`, a few redraws a second. Never start a drawing at zero opacity: a window in the
   background may not advance it.
 - A render has 50 ms: draw only what is near the view. Above 500 steps Mycelium's
   dots cannot be clicked; above 3000 steps nothing is drawn.

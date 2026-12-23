@@ -258,26 +258,33 @@ test("motion arrives on a new view, and none of it when the desktop asks for les
   assert.ok(walk(view.render(cx)).some((e) => e.id_ === "flash-1-schema"));
   for (const t of later.splice(0)) t.run(cx);
   assert.ok(!walk(view.render(cx)).some((e) => e.id_?.startsWith("flash-")));
-  // The running step glows, and nothing repeats: each tick would redraw the window.
+  // The running step glows, and only its mark repeats: a loop redraws the window every frame.
   const running = () => walk(view.render(cx));
   for (const id of ["layers", "branch", "mycelium"]) {
     pick(view, id);
     assert.ok(running().some((e) => e.id_?.startsWith("halo-")), id);
-    assert.ok(!running().some((e) => e.calls.frames || e.calls.loop), id);
+    assert.ok(!running().some((e) => e.calls.loop), id);
+    assert.ok(running().some((e) => e.calls.frames), id);
+    for (const e of running().filter((x) => x.calls.frames)) assert.deepEqual(e.calls.frames, [["◐", "◓", "◑", "◒"], 280], id);
   }
   view.update({ snapshot: s, still: true });
   later.length = 0;
   view.update({ snapshot: { ...s, epoch: 2 }, still: true });
   assert.equal(stage().calls.opacity, undefined);
   assert.equal(later.length, 0);
+  // Nor does the running mark turn then, or with nothing running.
+  assert.ok(!running().some((e) => e.calls.frames));
+  assert.ok(running().some((e) => e.text.includes("◐")));
+  view.update({ snapshot: { ...s, epoch: 3, counts: {}, nodes: s.nodes.map((n) => ({ ...n, state: "done" })) }, still: false });
+  assert.ok(!running().some((e) => e.calls.frames));
 });
 
-test("nothing starts out hidden, and Waterfall has nothing that redraws", () => {
+test("nothing starts out hidden, and Waterfall moves nothing but the running mark", () => {
   const view = open(small());
   size(view);
   view.update({ snapshot: small(), view: "waterfall", timeline: history() });
   const drawn = walk(view.render(cx));
-  assert.ok(!drawn.some((e) => e.calls.transition || e.calls.loop || e.calls.frames));
+  assert.ok(!drawn.some((e) => e.calls.transition || e.calls.loop));
   for (const id of ["mycelium", "activity"]) {
     pick(view, id);
     assert.ok(!walk(view.render(cx)).some((e) => e.calls.opacity?.[0] === 0), id);

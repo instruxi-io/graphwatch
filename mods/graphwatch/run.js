@@ -76,10 +76,49 @@ export function statusLines(stdout) {
   return out.slice(0, 14).map((l) => (l.length > 200 ? `${l.slice(0, 199)}…` : l));
 }
 
+/** What the folder given to Run is for: the dispatcher looks there for checkouts, and no more. */
+export const folderUse = (folder) =>
+  `A step that names a repo checked out in ${folder} is worked in a new git worktree there. Any other step is worked in`
+  + ` a scratch folder under ~/.config/enforcer/dispatch, not in that folder.`;
+
+/** Stop lets each running worker finish its step: what the button and the wait after it say. */
+export function stopWords(lines) {
+  const count = Number((lines ?? []).map((l) => /^workers \((\d+)\)/.exec(l)?.[1]).find(Boolean) ?? 0);
+  const steps = count > 1 ? "these steps" : "this step";
+  return { label: `Stop after ${steps}`, waiting: `Finishing ${steps}. Nothing new will start.` };
+}
+
 export function runSentence({ plan, workers, folder }) {
   return `Start real workers for plan ${plan} on Lite on this computer? This runs up to ${workers} model worker${workers === 1 ? "" : "s"}`
     + ` through \`enforcer dispatch\`, which costs real money until the plan finishes or you stop it.`
-    + ` They run commands and change files under ${folder ? `${folder} (created if it does not exist)` : "the folder you choose"}, and may push branches and open pull requests.`;
+    + ` ${folderUse(folder ? `${folder} (created if it does not exist)` : "the folder you choose")}`
+    + ` Workers run commands and change files, and may push branches and open pull requests.`;
+}
+
+// $1 the graph's id, $2 its slug or "", $3 Lite's port: the launch lines of the
+// dispatcher's own log for this plan on this Lite. Reads only.
+export const WORKED = `
+root="\${ENFORCER_CONFIG_HOME:-$HOME/.config/enforcer}/dispatch"
+for f in "$root/$1"@127.0.0.1-*/dispatcher.jsonl \${2:+"$root/$2@127.0.0.1-$3/dispatcher.jsonl"}; do
+  [ -f "$f" ] && grep -h '"event":"launch"' "$f" | tail -n 200
+done
+exit 0
+`;
+
+/** Where each step was last worked, by its key: { cwd, scratch }. */
+export function parseWorked(stdout) {
+  const lines = [];
+  for (const raw of String(stdout).split("\n")) {
+    try {
+      const { ts, event, msg } = JSON.parse(raw);
+      const m = event === "launch" && /^launch (\S+) .*? cwd=(.+?) \((.*)\) log=/.exec(msg);
+      if (m) lines.push({ ts: String(ts), key: m[1], cwd: m[2], scratch: m[3].startsWith("scratch dir") });
+    } catch {
+      // a line still being written
+    }
+  }
+  lines.sort((a, b) => a.ts.localeCompare(b.ts));
+  return Object.fromEntries(lines.map(({ key, cwd, scratch }) => [key, { cwd, scratch }]));
 }
 
 /** The id in `gwlite import`'s "imported <slug> (<id>) hash …". */

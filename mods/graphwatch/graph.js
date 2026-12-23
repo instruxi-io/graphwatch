@@ -23,7 +23,7 @@ import {
   VIEWS, viewId, LANE_COLORS, LABELS_FROM, SEGMENT_LOOK, layoutFor, seen, intoView, clock,
 } from "./graph-views.js";
 import { button, pill, section, stepSections } from "./cards.js";
-import { changedSteps, lineKey } from "./motion.js";
+import { changedSteps, lineKey, markOn } from "./motion.js";
 
 const dimmed = (node) => node.state === "waiting" || node.state === "not_run";
 const titled = (node) => node.title && node.title !== nodeName(node)
@@ -419,7 +419,7 @@ export class PlanGraph extends View {
     const waiting = s.needs_you?.length ?? 0;
     const counts = headerCounts(s).filter((c) => c.count > 0).map((c) =>
       h_flex().flex_none().gap(4).items_center()
-        .child(div().font_family(MARK_FONT).text_color(onTheme(c.color, light)).child(c.mark))
+        .child(markOn(div().font_family(MARK_FONT).text_color(onTheme(c.color, light)), c.mark, this.still))
         .child(div().text_color(t.muted).child(`${c.count} ${c.label}`)));
     const small = (id, label, on, active) => div().id(id).h(24).px(9).flex().items_center().flex_none().rounded(6).border(1).cursor_pointer()
       .border_color(active ? t.accent : t.border).text_color(t.foreground)
@@ -561,8 +561,8 @@ export class PlanGraph extends View {
   }
 
   mark(node, size, color) {
-    return div().font_family(MARK_FONT).text_size(size).text_color(color)
-      .child(node.folded ? FOLDED_MARK : stateLook(node.state).mark);
+    return markOn(div().font_family(MARK_FONT).text_size(size).text_color(color),
+      node.folded ? FOLDED_MARK : stateLook(node.state).mark, this.still);
   }
 
   branch(content, plan, near, t, light) {
@@ -699,7 +699,7 @@ export class PlanGraph extends View {
       if (entry.index % 2) row.child(div().absolute().left(4).top(1).w(plan.width - 8).h(h - 2).rounded(6).bg(t.raised).opacity(0.45));
       if (node) row.children(this.changed(node.id, 4, 1, plan.width - 8, h - 2, onTheme(look.color, light), 6));
       row.child(h_flex().absolute().left(8).top(0).w(label - 8).h(plan.size.rowH).gap(6).items_center()
-        .child(div().font_family(MARK_FONT).text_color(onTheme(look.color, light)).child(node?.folded ? FOLDED_MARK : look.mark))
+        .child(markOn(div().font_family(MARK_FONT).text_color(onTheme(look.color, light)), node?.folded ? FOLDED_MARK : look.mark, this.still))
         .child(div().min_w(0).truncate().text_color(entry.critical ? t.foreground : t.muted)
           .child(entry.critical ? `${entry.key} ★` : entry.key)));
       // Drawn at full size at once. A width that eases would replay on every reading
@@ -834,7 +834,7 @@ export class PlanGraph extends View {
       return h_flex().id(`${side}-${other.id}`).w_full().gap(8).items_center().px(4).py(3).rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.select(other.id, cx))
-        .child(div().font_family(MARK_FONT).flex_none().text_color(onTheme(l.color, light)).child(other.folded ? FOLDED_MARK : l.mark))
+        .child(markOn(div().font_family(MARK_FONT).flex_none().text_color(onTheme(l.color, light)), other.folded ? FOLDED_MARK : l.mark, this.still))
         .child(div().flex_1().min_w(0).truncate().child(nodeName(other)));
     };
     // A step with hundreds of neighbours lists the first of them.
