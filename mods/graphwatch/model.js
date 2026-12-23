@@ -175,9 +175,15 @@ export function answerPlan(graph, item, button, values = {}) {
   return { args, sentence: `Answer “${button}”${extra} on ${item.node || "the graph"}?` };
 }
 
-/** A few lines of what a program said, for the panel. */
-export function said(result) {
+/**
+ * A few lines of what a program said, for the panel. graphwatch's list of the
+ * places it looked for a credential does not fit, so that says what to do.
+ */
+export function said(result, base = "") {
   const text = (result.stderr || result.stdout || "").trim().replace(/^graphwatch: /, "");
+  if (text.startsWith("no credential found")) {
+    return `Not signed in. Run \`graphwatch login${base ? ` --base ${base}` : ""}\` in a terminal.`;
+  }
   return text.split("\n").slice(0, 4).join("\n") || `exit ${result.code}`;
 }
 
@@ -269,6 +275,15 @@ export const graphLabel = (graph, graphs) =>
   graph.slug && graphs.some((g) => g.id !== graph.id && g.name === graph.name && (g.folder ?? "") === (graph.folder ?? ""))
     ? `${graph.name} (${graph.slug})`
     : graph.name;
+
+/**
+ * Where graphLabel added the slug, the end of it: a narrow list cuts the label
+ * off before the part that differs. "" elsewhere.
+ */
+export const graphTag = (graph, graphs) => {
+  if (graphLabel(graph, graphs) === graph.name) return "";
+  return graph.slug.length > 10 ? `…${graph.slug.slice(-6)}` : graph.slug;
+};
 
 /** The graph's label with its folder, for where the tree is not there to say it. */
 export const planName = (graph, graphs) => `${graph.folder ? `${graph.folder}/` : ""}${graphLabel(graph, graphs)}`;

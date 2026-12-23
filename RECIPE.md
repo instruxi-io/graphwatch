@@ -17,8 +17,10 @@ no plans of its own and there is no demo:
 
 - **Graph Watch Lite**, the local server it works best with, has **no public
   download**.
-- **Hosted** needs an account and `graphwatch login`. This mod has never been
-  tried against the hosted service or a server you add yourself.
+- **Hosted** needs an account and `graphwatch login`. Only reading has been
+  tried there: the plan list, what needs you, plan and step details, the five
+  views and earlier epochs. Answering, **Terminal view**, plan folders and a
+  server you add yourself have not been tried.
 - `graphwatch --demo` draws a demo in the terminal. It does not feed this mod.
 
 With nothing else installed the panel only says what is missing.
@@ -156,8 +158,8 @@ mod: "graphwatch"}`. No layout, keys file or art.
   file is refused for an `http://` server on another machine. With no key file,
   `graphwatch`'s environment variables and saved sign-in apply, and can reach a
   server you added.
-- On **Hosted** without a sign-in the panel shows `graphwatch`'s "no credential
-  found" text, cut off after a few lines. Run `graphwatch login` once.
+- On **Hosted** without a sign-in the panel only says to run `graphwatch login`.
+  Do that once, in a terminal.
 - A repeating animation redraws the whole window the whole time it is on screen.
   Do not add one. Never start a drawing at zero opacity: a window in the
   background may not advance it.

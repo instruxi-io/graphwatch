@@ -11,7 +11,7 @@ import {
 } from "herdr";
 import { Panel } from "./panel.js";
 import { COSTS, working, stateLine } from "./draft.js";
-import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
+import { POLL_MS, itemView, stepCounts, stepLookOf, directory, listKey, rowKey, graphLabel, graphTag, planName, totals, shown, ownTab, looseItems, tabKey, isGraphTab, mayRead } from "./model.js";
 import { PlanGraph } from "./graph.js";
 import { reducedMotion } from "./motion.js";
 import { viewId, wantsTimeline } from "./graph-views.js";
@@ -707,7 +707,8 @@ export default class GraphWatch extends View {
           return p.select(g.id);
         }))
         .child(div().w(10).flex_none())
-        .child(name(graphLabel(g, p.graphs)))
+        .child(name(g.name))
+        .when(Boolean(graphTag(g, p.graphs)), (x) => x.child(div().flex_none().text_color(t.dim).child(graphTag(g, p.graphs))))
         .when(Boolean(r.where), (x) => x.child(div().flex_none().text_color(t.dim).child(r.where)));
       if (c?.error) el.child(div().flex_none().text_color(t.blocked).child("?"));
       else el.child(n === undefined ? div().flex_none().text_color(t.dim).child("…") : count(n));

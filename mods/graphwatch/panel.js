@@ -250,7 +250,7 @@ export class Panel {
       const r = await this.graphwatch(m.graphsArgs(flags));
       if (gen !== this.gen) return;
       if (r.code !== 0) {
-        this.failed(m.said(r));
+        this.failed(m.said(r, this.endpoint().base));
         return;
       }
       this.graphs = m.parseGraphs(r.stdout);
@@ -278,7 +278,7 @@ export class Panel {
     const r = await this.graphwatch(m.snapshotArgs(graph, flags, this.drawing));
     if (gen !== this.gen || stamp !== this.stamp) return;
     if (r.code !== 0) {
-      this.failed(noSnapshot(r) ? NO_SNAPSHOT : m.said(r));
+      this.failed(noSnapshot(r) ? NO_SNAPSHOT : m.said(r, this.endpoint().base));
       return;
     }
     let held = snapshots.get(this);
@@ -377,6 +377,8 @@ export class Panel {
 
   /** Which step's details are wanted ("" none). */
   showStep(id) {
+    // Finished steps drawn as one are no step: `nodes show` has nothing for them.
+    if (id?.startsWith("group:")) id = "";
     if ((id ?? "") === this.wantsStep) return Promise.resolve();
     this.wantsStep = id ?? "";
     this.step = null;

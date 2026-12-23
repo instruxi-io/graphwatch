@@ -245,3 +245,14 @@ test("needs-you items with no drawn step are listed anyway", () => {
   assert.deepEqual(m.looseItems({ nodes: [{ id: "n1" }], needs_you: items }, tied), [items[1]]);
   assert.deepEqual(m.looseItems({ needs_you: items }, tied), items);
 });
+
+test("no credential is said as what to do, not as graphwatch's list cut off", () => {
+  const r = { code: 1, stdout: "", stderr: "graphwatch: no credential found. Looked, in order, at:\n  1. --api-key-file\n  2. GRAPH_AUTH_HELPER\n" };
+  assert.equal(m.said(r), "Not signed in. Run `graphwatch login` in a terminal.");
+  assert.equal(m.said(r, "https://gw.example.com"), "Not signed in. Run `graphwatch login --base https://gw.example.com` in a terminal.");
+});
+
+test("a shared name is told apart by the end of its slug", () => {
+  const all = [{ id: "1", name: "n", slug: "kitchen-loop-1790701747" }, { id: "2", name: "n", slug: "b" }, { id: "3", name: "m", slug: "c" }];
+  assert.deepEqual(all.map((g) => m.graphTag(g, all)), ["…701747", "b", ""]);
+});

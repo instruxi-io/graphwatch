@@ -243,9 +243,10 @@ if the panel says it cannot find it.
 
 Linux and macOS; Windows is not supported. A `graphwatch` whose `snapshot` has
 no `--open` or `--epoch` cannot open a folded group or draw an earlier epoch. Tested with Herdr app 0.1.21 on
-Linux, against Graph Watch Lite. **Run** was tried with a stand-in dispatcher,
-not with real workers. The hosted service, macOS and a desktop
-launcher start have not been tried.
+Linux, against Graph Watch Lite, and for reading against the hosted service.
+**Run** was tried with a stand-in dispatcher, not with real workers. Answering
+and **Terminal view** on the hosted service, plan folders there, a server you
+add, macOS and a desktop launcher start have not been tried.
 
 ## Develop
 

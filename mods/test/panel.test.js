@@ -507,3 +507,10 @@ test("Open goes to the tab already showing that graph", async () => {
   spaces[0].tabs[1].name = "something else";
   assert.equal((await made.panel.draw(spaces, panes)).name, "tab.new", "renamed, or another graph's");
 });
+
+test("a folded group is not asked after as a step", async () => {
+  const { panel, calls } = graphTab();
+  await panel.showStep("group:n1");
+  assert.equal(panel.wantsStep, "");
+  assert.equal(calls.filter((a) => a[0] === "nodes" && a[1] === "show").length, 0);
+});
