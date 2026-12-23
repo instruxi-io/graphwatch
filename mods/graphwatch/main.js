@@ -997,7 +997,7 @@ export default class GraphWatch extends View {
       const head = h_flex().id(`row-${n.id}`).w_full().flex_none().h(30).px(10).gap(8).items_center().cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.act(cx, () => p.showStep(open ? "" : n.id)))
-        .child(markOn(div().w(14).flex_none().text_color(t[look.color]), look.mark, this.still))
+        .child(markOn(div().w(14).flex_none().text_color(t[look.color]), look.mark, this.still, nodes.length))
         .child(div().flex_1().min_w(0).truncate().child(String(n.title || n.key || n.id)))
         .child(div().flex_none().text_color(t.dim).child(look.label));
       if (!open) return head;
@@ -1036,7 +1036,7 @@ export default class GraphWatch extends View {
       head.child(div().w_full().h(5).rounded(3).bg(t.border).overflow_hidden()
         .child(div().id(`done-${graph.id}`).h_full().rounded(3).bg(t.ansi6).transition("width", { duration: 400, easing: "ease-out" }).w(Math.max(0, Math.round((this.width - (this.width < NARROW ? 0 : LIST) - 32) * done / total)))))
         .child(h_flex().w_full().flex_wrap().gap(12).children(counts.map((s) => h_flex().flex_none().gap(4)
-          .child(markOn(div().text_color(t[s.color]), s.mark, this.still))
+          .child(markOn(div().text_color(t[s.color]), s.mark, this.still, p.nodes[graph.id]?.length))
           .child(div().text_color(t.muted).child(`${s.n} ${s.label}`)))));
     }
     const body = v_flex().id("plan-body").w_full().flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(10);

@@ -115,7 +115,8 @@ publishes none. What it shows is each step's state, above.
 - **Terminal view** runs `graphwatch --graph <id>` in a terminal.
 - **What moves**: a step whose state changes is ringed briefly, new Activity
   lines slide in, dialogs rise into place, the progress bar eases. A running
-  step's ◐ mark turns, about four times a second, over a still glow. Nothing else
+  step's ◐ mark turns over a still glow, about four times a second (under twice on a plan of
+  more than 50 steps). Nothing else
   repeats, and with animations off in GNOME (or Reduce motion on macOS) nothing
   moves.
 - **+ New** (Lite): describe a plan and Lite's planner drafts it for you to

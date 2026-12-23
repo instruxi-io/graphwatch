@@ -179,7 +179,7 @@ fill the tab.
 
 ### Motion
 
-A running step's ◐ mark turns (◐ ◓ ◑ ◒, a step every 280 ms) wherever it is
+A running step's ◐ mark turns (◐ ◓ ◑ ◒, a step every 280 ms, or 600 ms on a plan of more than 50 steps) wherever it is
 shown, so it looks at work. The app steps the frames itself, only while the mark
 is on screen. A running step, or one that calls for you, has a still glow. A step
 that changes state is ringed for a moment, Activity lines slide in and dialogs

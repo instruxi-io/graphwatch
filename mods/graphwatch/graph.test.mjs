@@ -52,6 +52,7 @@ registerHooks({
     ? { format: "module", source: modules[url.slice(5)], shortCircuit: true } : next(url, context),
 });
 const { PlanGraph } = await import("./graph.js");
+const { markOn } = await import("./motion.js");
 
 let notified = 0;
 const cx = { notify() { notified++; }, focus_handle: () => ({ focus() {}, is_focused: () => true }), timer: { every: (_ms, run) => timers.push(run), after: (ms, run) => later.push({ ms, run }) } };
@@ -315,4 +316,14 @@ test("branch and mycelium do not move the picture about on a selection", () => {
     assert.deepEqual(marker(view).calls.top, [0], id);
     view.select(null, cx);
   }
+});
+
+test("the mark turns slower on a large plan, where each redraw costs more", () => {
+  const paced = (steps) => {
+    let ms = 0;
+    markOn({ frames: (_f, every) => { ms = every; } }, "◐", false, steps);
+    return ms;
+  };
+  assert.equal(paced(12), 280);
+  assert.equal(paced(200), 600);
 });
