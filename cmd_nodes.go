@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -166,6 +167,12 @@ func runNodesShow(ctx context.Context, env *cliEnv, graphID, want string) int {
 	if n.Private {
 		fmt.Fprintln(w, "private:     true")
 	}
+	if c := n.ClosedBy; c != nil {
+		fmt.Fprintf(w, "closed_by:   %s (decision %s)\n", clean(c.Gate), clean(c.Decision))
+	}
+	if n.Type == "gate" {
+		printGateRules(w, n)
+	}
 	if n.Description != "" {
 		fmt.Fprintf(w, "\ndescription:\n%s\n", clean(n.Description))
 	}
@@ -183,6 +190,49 @@ func runNodesShow(ctx context.Context, env *cliEnv, graphID, want string) int {
 	}
 	env.table([]string{"ATTEMPT", "STATUS", "RUNNER", "CREATED"}, rows)
 	return exitOK
+}
+
+// printGateRules prints a gate's data.options, proceed and branches, each
+// only when present. Each is read on its own, so one of an unexpected shape
+// does not hide the others.
+func printGateRules(w io.Writer, n apiNodeFull) {
+	var d map[string]json.RawMessage
+	if json.Unmarshal(n.Data, &d) != nil {
+		return
+	}
+	for _, f := range []struct{ name, label string }{{"options", "options:     "}, {"proceed", "proceed:     "}} {
+		var v []string
+		if json.Unmarshal(d[f.name], &v) == nil && len(v) > 0 {
+			fmt.Fprintf(w, "%s%s\n", f.label, clean(strings.Join(v, " | ")))
+		}
+	}
+	raw := d["branches"]
+	if len(raw) == 0 || string(raw) == "null" {
+		return
+	}
+	var rules []struct {
+		When *struct {
+			Decision []string `json:"decision"`
+		} `json:"when"`
+		Else bool     `json:"else"`
+		To   []string `json:"to"`
+	}
+	if json.Unmarshal(raw, &rules) != nil {
+		fmt.Fprintln(w, "branches:    not readable (see --json)")
+		return
+	}
+	fmt.Fprintln(w, "branches:")
+	for _, r := range rules {
+		when := "else"
+		if !r.Else && r.When != nil {
+			when = strings.Join(r.When.Decision, " | ")
+		}
+		to := "(no step)"
+		if len(r.To) > 0 {
+			to = strings.Join(r.To, ", ")
+		}
+		fmt.Fprintf(w, "  %s -> %s\n", clean(when), clean(to))
+	}
 }
 
 // assignmentText is the value of the assignment: line. advisory is the

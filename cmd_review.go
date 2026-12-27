@@ -125,7 +125,7 @@ func runReview(ctx context.Context, env *cliEnv, args []string) int {
 
 // gatesAwaitingDecision works out the gate nodes a person can decide now, for
 // a server that does not say (no frontier held list): status active, failed or
-// needs_review, with every prerequisite done. A dependency edge (edgeType, the
+// needs_review, with every prerequisite done or cancelled. A dependency edge (edgeType, the
 // graph's dependency_edge_type) points from the dependent to its prerequisite,
 // so a node's prerequisites are the To side of the edges that start at it.
 func gatesAwaitingDecision(nodes []apiNodeFull, edges []apiEdge, edgeType string) []apiNodeFull {
@@ -135,7 +135,7 @@ func gatesAwaitingDecision(nodes []apiNodeFull, edges []apiEdge, edgeType string
 	}
 	blocked := map[string]bool{}
 	for _, e := range edges {
-		if e.Type == edgeType && status[e.ToNodeID] != "done" {
+		if e.Type == edgeType && !finished(status[e.ToNodeID]) {
 			blocked[e.FromNodeID] = true
 		}
 	}
