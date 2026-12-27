@@ -29,6 +29,7 @@ type apiNodeFull struct {
 	OpensAt        *time.Time      `json:"opens_at"`
 	Runner         string          `json:"runner"`
 	Data           json.RawMessage `json:"data"`
+	ClosedBy       *closedBy       `json:"closed_by"`
 	Raw            json.RawMessage `json:"-"`
 }
 

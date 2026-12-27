@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 )
 
@@ -24,10 +25,12 @@ type apiFrontierNode struct {
 	Type   string `json:"type"`
 }
 
-// decideResponse carries only the frontier; the node's own status is read
-// back with a GET, so the viewer states what the service holds.
+// decideResponse carries the frontier and, from a server with branch rules,
+// what the decision chose and closed; the node's own status is read back with
+// a GET, so the viewer states what the service holds.
 type decideResponse struct {
 	Frontier []apiFrontierNode `json:"frontier"`
+	Branch   json.RawMessage   `json:"branch"`
 }
 
 // decideGate is the one write graphwatch makes outside --demo. It is not

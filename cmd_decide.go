@@ -116,14 +116,41 @@ func runDecide(ctx context.Context, env *cliEnv, args []string) int {
 		}
 	}
 	if env.json {
-		if err := renderJSON(env.out, map[string]any{"node": node.Key, "status": status, "frontier": resp.Frontier}); err != nil {
+		out := map[string]any{"node": node.Key, "status": status, "frontier": resp.Frontier}
+		if decodeBranch(resp.Branch) != nil {
+			out["branch"] = resp.Branch // as sent, with any field this build does not know
+		}
+		if err := renderJSON(env.out, out); err != nil {
 			return reportError(env.errOut, err)
 		}
 		return exitOK
 	}
 	fmt.Fprintf(env.out, "%s decided %q: status %s\n", clean(node.Key), decision, clean(status))
+	printBranch(env.out, decodeBranch(resp.Branch))
 	printReleased(env.out, resp.Frontier, before, beforeKnown)
 	return exitOK
+}
+
+// printBranch says which path a decision took: a line each for the steps
+// chosen, closed and left, and nothing for an empty list or no rules. The
+// lines are short because the watch view joins them into one.
+func printBranch(w io.Writer, b *decideBranch) {
+	if b == nil {
+		return
+	}
+	if len(b.Chosen) > 0 {
+		fmt.Fprintf(w, "chose: %s\n", clean(strings.Join(b.Chosen, ", ")))
+	}
+	if len(b.Closed) > 0 {
+		fmt.Fprintf(w, "closed: %s (not in this run; a reset reopens them)\n", clean(strings.Join(b.Closed, ", ")))
+	}
+	if len(b.Left) > 0 {
+		left := make([]string, len(b.Left))
+		for i, l := range b.Left {
+			left[i] = fmt.Sprintf("%s (%s)", l.Key, l.Status)
+		}
+		fmt.Fprintf(w, "not closed: %s\n", clean(strings.Join(left, ", ")))
+	}
 }
 
 // workLookingForWork is the server's work_state of a step on the frontier:
